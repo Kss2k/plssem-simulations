@@ -6,8 +6,8 @@ devtools::load_all() # load custom utils
 library(mvtnorm)
 library(tidyr)
 library(dplyr)
-library(modsem) # v.1.0.24 (main, >= cbdb438b, needs multilevel `modsem_mplus()`)
-library(plssem) # v.0.2.0
+library(modsem) # v.1.0.25
+library(plssem) # v.0.2.1
 
 .root_info   <- set_project_root()
 setwd("mcpls-mlm")
@@ -46,134 +46,46 @@ n.workers <- 12
 # Model+Parameters
 # ──────────────────────────────────────────────────────────────────────────────
 
-# Measurement model and ICCs from Cox & Kelcey (2025, Table 1). In their
-# (unstandardized) model, Xw, Xb, Zw and Zb have unit variances, the indicators
-# have loadings of 1.0 and error variances of 0.8 (within) and 0.2 (between),
-# and Y has residual variances of 0.8 (within) and 0.2 (between). With
-# beta = 0.4, beta_XZ = 0.2 and cov(X, Z) = 0.25, the variance of Y is
-#   within:  0.4^2 + 0.4^2 + 2 * 0.4^2 * 0.25 + 0.2^2 * (1 + 0.25^2) + 0.8 = 1.2425
-#   between: 0.4^2 + 0.4^2 + 2 * 0.4^2 * 0.25 + 0.2                    = 0.6
-# The standardized loadings (each level is standardized here) are thus:
-1 / sqrt(1 + 0.8)                # X, Z within
-#> [1] 0.745356
-1 / sqrt(1 + 0.2)                # X, Z between
-#> [1] 0.9128709
-sqrt(1.2425 / (1.2425 + 0.8))    # Y within
-#> [1] 0.7799507
-sqrt(0.6 / (0.6 + 0.2))          # Y between
-#> [1] 0.8660254
-# and the ICCs of the indicators are:
-1.2 / (1.8 + 1.2)                # x, z
-#> [1] 0.4
-0.8 / ((1.2425 + 0.8) + 0.8)     # y
-#> [1] 0.2814424
-
-# Formula for composite reliability:
-cr <- function(...) (sum(c(...))^2)/(sum(c(...))^2 + sum(1-c(...)^2))
-cr(0.745, 0.745, 0.745) # X, Z within (omega = 0.79 in Cox & Kelcey)
-#> [1] 0.7891164
-cr(0.913, 0.913, 0.913) # X, Z between (omega = 0.94 in Cox & Kelcey)
-#> [1] 0.9375994
-
-icc <- c(
-  x1 = 0.400, x2 = 0.400, x3 = 0.400,
-  z1 = 0.400, z2 = 0.400, z3 = 0.400,
-  y1 = 0.281, y2 = 0.281, y3 = 0.281
-)
-
-# Model 1 (within_xz):
-# Based on the within-level latent interaction model in Cox & Kelcey (2025),
-# see also Cox, Kelcey & Bai (2023). The measurement model and ICCs are the
-# same as in Cox & Kelcey (see above). The structural model is standardized at
-# each level (unlike in Cox & Kelcey, where Y doesn't have a unit variance):
-# path coefficients are 0.4, the interaction is 0.2, and the covariance between
-# X and Z is 0.25 at both levels.
-#
-# Model 2 (random_slope):
-# Same measurement model and level 2 model as model 1, but instead of the
-# within-level interaction the effect of Xw on Yw is a random slope `s`, which
-# is predicted by Zb (i.e., a cross-level interaction, similar to the
-# cross-level model in Cox & Kelcey, 2025, but with residual slope variance).
-# The fixed effect is 0.4, and the random slope is specified with a duplicated
-# statement (`rv("s") * Xw`, see `get_estimation_syntax()`). `s` is
-# standardized at level 2, and the slope in cluster j is `0.4 + rsd * s_j`,
-# with `rsd = 0.4` and `s ~ 0.5 * Zb`. The implied cross-level interaction is
-# thus 0.4 * 0.5 = 0.2, as in Cox & Kelcey (2025), and Zb explains 25% of the
-# variance of the slope.
+# Random intercept model from Depaoli & Clifton (2015, Figure 1): a latent
+# covariate (X) and a latent outcome (Y) at both levels, each measured by three
+# indicators, with free (non-zero) residual variances at both levels. In their
+# (unstandardized) model the loadings and the structural paths are 1.0, and
+# with an ICC of .02 the variances are:
+#   within:  Var(Xw) = 0.98, Var(zeta_Yw) = 0.98, Var(eps) = 1.74
+#   between: Var(Xb) = 0.02, Var(zeta_Yb) = 0.02, Var(eps) = 0.035
+# The standardized parameters (each level is standardized here) are thus:
+sqrt(0.98 / (0.98 + 1.74)) # x, within
+#> [1] 0.6002450
+sqrt(1.96 / (1.96 + 1.74)) # y, within
+#> [1] 0.7278193
+sqrt(0.02 / (0.02 + 0.035)) # x, between
+#> [1] 0.6030227
+sqrt(0.04 / (0.04 + 0.035)) # y, between
+#> [1] 0.7302967
+sqrt(0.98 / 1.96)           # paths, both levels
+#> [1] 0.7071068
+# The ICC is varied (.02, .05, .10, .20, .40) while the standardized
+# parameters at each level are kept fixed.
 #
 # Mplus requires different names for the latent variables at each level, so
 # we use `*w` (within) and `*b` (between).
 models <- list(
-  within_xz = list(
+  random_intercept = list(
     syntax = '
       level: 1
-         Xw =~ 0.745 * x1 + 0.745 * x2 + 0.745 * x3
-         Zw =~ 0.745 * z1 + 0.745 * z2 + 0.745 * z3
-         Yw =~ 0.780 * y1 + 0.780 * y2 + 0.780 * y3
-         Yw  ~ 0.4 * Xw + 0.4 * Zw + 0.2 * Xw:Zw
-         Xw ~~ 0.25 * Zw
+         Xw =~ 0.600 * x1 + 0.600 * x2 + 0.600 * x3
+         Yw =~ 0.728 * y1 + 0.728 * y2 + 0.728 * y3
+         Yw  ~ 0.707 * Xw
       level: 2
-         Xb =~ 0.913 * x1 + 0.913 * x2 + 0.913 * x3
-         Zb =~ 0.913 * z1 + 0.913 * z2 + 0.913 * z3
-         Yb =~ 0.866 * y1 + 0.866 * y2 + 0.866 * y3
-         Yb  ~ 0.4 * Xb + 0.4 * Zb
-         Xb ~~ 0.25 * Zb
+         Xb =~ 0.603 * x1 + 0.603 * x2 + 0.603 * x3
+         Yb =~ 0.730 * y1 + 0.730 * y2 + 0.730 * y3
+         Yb  ~ 0.707 * Xb
     ',
-    icc = icc
-  ),
-
-  random_slope = list(
-    syntax = '
-      level: 1
-         Xw =~ 0.745 * x1 + 0.745 * x2 + 0.745 * x3
-         Zw =~ 0.745 * z1 + 0.745 * z2 + 0.745 * z3
-         Yw =~ 0.780 * y1 + 0.780 * y2 + 0.780 * y3
-         Yw  ~ 0.4 * Xw + rv("s") * Xw + 0.4 * Zw
-         Xw ~~ 0.25 * Zw
-      level: 2
-         Xb =~ 0.913 * x1 + 0.913 * x2 + 0.913 * x3
-         Zb =~ 0.913 * z1 + 0.913 * z2 + 0.913 * z3
-         Yb =~ 0.866 * y1 + 0.866 * y2 + 0.866 * y3
-         Yb  ~ 0.4 * Xb + 0.4 * Zb
-         s   ~ 0.5 * Zb
-         Xb ~~ 0.25 * Zb
-    ',
-    icc = icc,
-    rsd = c(s = 0.4),
-    # Mplus doesn't report the standardized SD of the random slope, and
-    # standardizes the fixed effect within each cluster (averaged over the
-    # clusters). Both are therefore defined from the unstandardized parameters,
-    # as in the population model (requires modsem >= 1.0.25), see `est_mplus()`
-    syntax.mplus = '
-      level: 1
-         Xw =~ x1 + x2 + x3
-         Zw =~ z1 + z2 + z3
-         Yw =~ y1 + y2 + y3
-         Yw  ~ rv("s") * Xw + gz * Zw
-         Xw ~~ vx * Xw
-         Zw ~~ vz * Zw
-         Xw ~~ cxz * Zw
-         Yw ~~ py * Yw
-      level: 2
-         Xb =~ x1 + x2 + x3
-         Zb =~ z1 + z2 + z3
-         Yb =~ y1 + y2 + y3
-         Yb  ~ Xb + Zb
-         s   ~ gs * Zb
-         s   ~ ms * 1
-         s  ~~ ps * s
-         Zb ~~ vzb * Zb
-         Xb ~~ Zb
-
-      vs     := gs^2 * vzb + ps
-      vyw    := (ms^2 + vs) * vx + gz^2 * vz + 2 * ms * gz * cxz + py
-      rsdstd := sqrt(vs) * sqrt(vx) / sqrt(vyw)
-      g1std  := ms * sqrt(vx) / sqrt(vyw)
-    '
+    ovs = c("x1", "x2", "x3", "y1", "y2", "y3")
   )
 )
 
-# Estimation syntax, and the true values of each model
+# Estimation syntax of each model
 for (m in names(models)) {
   models[[m]]$syntax.est <- get_estimation_syntax(models[[m]]$syntax)
 }
@@ -181,15 +93,13 @@ for (m in names(models)) {
 
 # The true values are only known for the standardized parameters, but
 # we also record the unstandardized estimates. Parameters at level 2
-# get a `.l2` suffix (as in `plssem`). The standard deviations of the random
-# slopes (`rsd`) are only estimated by MC-PLS (`rsd.<name>`), and are only
-# recorded as standardized parameters.
-get_true_values <- function(syntax, rsd = NULL, icc = NULL) {
+# get a `.l2` suffix (as in `plssem`). The ICCs are only estimated by MC-PLS.
+get_true_values <- function(syntax, icc = NULL) {
   levels <- split_levels(modsemify(syntax))
 
   std <- do.call(rbind, lapply(1:2, FUN = \(l) {
     pt <- levels[[l]]
-    pt <- pt[pt$op %in% c("=~", "~", "~~") & !is_random_slope(pt$mod), , drop = FALSE]
+    pt <- pt[pt$op %in% c("=~", "~", "~~"), , drop = FALSE]
 
     data.frame(
       par   = paste0(pt$lhs, pt$op, pt$rhs, if (l == 2L) ".l2" else ""),
@@ -206,15 +116,6 @@ get_true_values <- function(syntax, rsd = NULL, icc = NULL) {
     cbind(ustd, type = "unstandardized")
   )
 
-  if (length(rsd)) {
-    out <- rbind(out, data.frame(
-      par   = paste0("rsd.", names(rsd)),
-      true  = unname(rsd),
-      level = 2L,
-      type  = "standardized"
-    ))
-  }
-
   # ICCs of the (latent response) indicators, only estimated by MC-PLS
   if (length(icc)) {
     out <- rbind(out, data.frame(
@@ -230,79 +131,40 @@ get_true_values <- function(syntax, rsd = NULL, icc = NULL) {
 }
 
 
-for (m in names(models)) {
-  models[[m]]$true <- get_true_values(models[[m]]$syntax, rsd = models[[m]]$rsd,
-                                      icc = models[[m]]$icc)
-}
-
-
-# Based on Rhemtulla et al., 2012 and Schubert et al., 2018
+# Binary data are cut at the median, as in Depaoli & Clifton (2015). The
+# four-point data use the thresholds of Holtmann et al. (2016), -0.5, 0 and 0.5
+# for a latent response variable with variance 0.8^2 + 1.2^2 + 1 = 3.08, i.e.,
+# -0.285, 0 and 0.285 for the standardized variable (proportions of about
+# .39, .11, .11 and .39).
 list_thresholds <- list(
-  Symmetric = list(
-    `2` = c( 0.00),
-    `3` = c(-0.83,  0.83),
-    `4` = c(-1.25,  0.00,  1.25),
-    `5` = c(-1.50, -0.50,  0.50, 1.50),
-    `6` = c(-1.60, -0.83,  0.00, 0.83, 1.60),
-    `7` = c(-1.79, -1.07, -0.36, 0.36, 1.07, 1.79)
-  ),
-  Moderate = list(
-    `2` = c( 0.36),
-    `3` = c(-0.50,  0.76),
-    `4` = c(-0.31,  0.79,  1.66),
-    `5` = c(-0.70,  0.39,  1.16,  2.05),
-    `6` = c(-1.05,  0.08,  0.81,  1.44,  2.33),
-    `7` = c(-1.43, -0.43,  0.38,  0.94,  1.44,  2.54)
-  ),
-  Extreme = list(
-    `2` = c( 1.04),
-    `3` = c( 0.58,  1.13),
-    `4` = c( 0.28,  0.71,  1.23),
-    `5` = c( 0.05,  0.44,  0.84,  1.34),
-    `6` = c(-0.13,  0.25,  0.61,  0.99,  1.48),
-    `7` = c(-0.25,  0.13,  0.47,  0.81,  1.18,  1.64)
-  ),
-  Alt.Mod = list(
-    `2` = c(-0.36),
-    `3` = c(-0.76,  0.50),
-    `4` = c(-1.66, -0.79,  0.31),
-    `5` = c(-2.05, -1.16, -0.39,  0.70),
-    `6` = c(-2.33, -1.44, -0.81, -0.08,  1.05),
-    `7` = c(-2.54, -1.44, -0.94, -0.38,  0.43,  1.43)
-  ),
-  Alt.Ext = list(
-    `2` = c(-1.04),
-    `3` = c(-1.13, -0.58),
-    `4` = c(-1.23, -0.71, -0.28),
-    `5` = c(-1.34, -0.84, -0.44, -0.05),
-    `6` = c(-1.48, -0.99, -0.61, -0.25,  0.13),
-    `7` = c(-1.64, -1.18, -0.81, -0.47, -0.13,  0.25)
-  )
+  Symmetric = list(`2` = c(0.00)),
+  Holtmann  = list(`4` = c(-0.285, 0.00, 0.285))
 )
 
 
-# sample size based on Cox, Kelcey & Bai (2023)
-n <- c(20, 50) # within cluster sample size
-k <- c(30, 60, 90) # cluster sample size
+# Design from Depaoli & Clifton (2015)
+n   <- c(5, 10, 20)                     # within cluster sample size
+k   <- c(40, 50, 100, 200)              # number of clusters
+icc <- c(0.02, 0.05, 0.10, 0.20, 0.40)  # ICC of all the indicators
 
-# Data conditions. Continuous data (ncat = "Inf") is not crossed with skew.
-# The ordinal conditions cover binary, and five-point (Likert type) data, with
-# and without skew.
+# Data conditions. Continuous data (ncat = "Inf") has no thresholds.
 data.conditions <- data.frame(
-  ncat = c("Inf",  "2",         "2",        "5",         "5"),
-  skew = c("None", "Symmetric", "Moderate", "Symmetric", "Moderate")
+  ncat = c("Inf",  "2",         "4"),
+  skew = c("None", "Symmetric", "Holtmann")
 )
 
 # Set up selection indices which are crossed
 idx.model <- seq_along(models)
 idx.n     <- seq_along(n)
 idx.k     <- seq_along(k)
+idx.icc   <- seq_along(icc)
 idx.data  <- seq_len(NROW(data.conditions))
 
 IDX <- expand.grid(
   model = idx.model,
   n     = idx.n,
   k     = idx.k,
+  icc   = idx.icc,
   data  = idx.data
 )
 
@@ -333,9 +195,8 @@ est_pls <- function(model, data, ...) {
   rownames(coef) <- c(par_keys(spar, "standardized"), par_keys(upar, "unstandardized"))
   colnames(coef) <- c("est", "se", "ci.lower", "ci.upper")
 
-  # standard deviations of the random slopes (if any), and the ICCs, with
-  # (Wald) confidence intervals
-  for (p in c("rsd", "icc")) {
+  # ICCs, with (Wald) confidence intervals
+  for (p in "icc") {
     x <- fit@params[[p]]
     if (!length(x)) next
 
@@ -384,15 +245,6 @@ est_mplus <- function(model, data, ...) {
   rownames(coef) <- c(par_keys(spar, "standardized"), par_keys(upar, "unstandardized"))
   colnames(coef) <- c("est", "se", "ci.lower", "ci.upper")
 
-  # Standardized random slope parameters, defined in `syntax.mplus`
-  keys <- c(rsdstd = "standardized:rsd.s", g1std = "standardized:Yw~Xw")
-  def  <- upar[upar$op == ":=" & tolower(upar$lhs) %in% names(keys), , drop = FALSE]
-  if (NROW(def)) {
-    dcoef <- cbind(est = def$est, se = def$std.error, ci.lower = def$ci.lower, ci.upper = def$ci.upper)
-    rownames(dcoef) <- keys[tolower(def$lhs)]
-    coef <- rbind(dcoef, coef[!rownames(coef) %in% rownames(dcoef), , drop = FALSE])
-  }
-
   # Non-converged models don't produce estimates (i.e., `modsem_mplus()` fails)
   attr(coef, "admissible") <- all(is.finite(spar$est))
 
@@ -404,9 +256,11 @@ run_estimators <- function(methods,
                            data_i,
                            ordered,
                            model,
+                           true,
                            id,
                            n.i,
                            k.i,
+                           icc.i,
                            skew,
                            ncat,
                            model.id,
@@ -428,8 +282,8 @@ run_estimators <- function(methods,
         bootstrap     = TRUE,
         boot.R        = 500,
         model         = model$syntax.est,
-        true          = model$true,
-        extra         = list(k = k.i),
+        true          = true,
+        extra         = list(k = k.i, icc = icc.i),
         method        = "MC-PLS",
         boot.ncores   = 2,
         boot.parallel = "multicore",
@@ -446,9 +300,9 @@ run_estimators <- function(methods,
         func             = est_mplus,
         data             = data_i,
         cluster          = "cluster",
-        model            = if (is.null(model$syntax.mplus)) model$syntax.est else model$syntax.mplus,
-        true             = model$true,
-        extra            = list(k = k.i),
+        model            = model$syntax.est,
+        true             = true,
+        extra            = list(k = k.i, icc = icc.i),
         cleanup          = TRUE,
         method           = "Mplus",
         processors       = 2,
@@ -498,10 +352,10 @@ total         <- R * K
 # need different seeds, to generate unique results.
 
 LOCAL_SEEDS <- c(
-  "v1-test"    = 5340956,
-  "v1-tuf"     = 1210967,
-  "v1-promax"  = 2983429,
-  "v1-rebekka" = 5700825
+  "v2-test"    = 2655087,
+  "v2-tuf"     = 3721239,
+  "v2-promax"  = 5728534,
+  "v2-rebekka" = 9082078
 )
 
 if (is.null(run.id)) {
@@ -549,6 +403,7 @@ run_batch <- function(i) {
     idx.modj  <- IDX$model[[j]]
     idx.nj    <- IDX$n[[j]]
     idx.kj    <- IDX$k[[j]]
+    idx.iccj  <- IDX$icc[[j]]
     idx.skewj <- IDX$skew[[j]]
     idx.ncatj <- IDX$ncat[[j]]
 
@@ -559,8 +414,10 @@ run_batch <- function(i) {
     ncat  <- as.character(idx.ncatj)
     n.i   <- n[[idx.nj]]
     k.i   <- k[[idx.kj]]
+    icc.i <- icc[[idx.iccj]]
     model <- models[[idx.modj]]
     seed  <- seeds[[id]]
+    true  <- get_true_values(model$syntax, icc = stats::setNames(rep(icc.i, length(model$ovs)), model$ovs))
 
     print_sep()
     cat(sprintf("i=%i, j=%i, id=%i, total=%i, seed = %i\n", i, j, id, total, seeds[id]))
@@ -571,8 +428,7 @@ run_batch <- function(i) {
     if (ncat == "Inf") {
       data_i <- sim_cont_data(
         syntax  = model$syntax,
-        icc     = model$icc,
-        rsd     = model$rsd,
+        icc     = icc.i,
         cluster = "cluster",
         n       = n.i,
         k       = k.i
@@ -583,14 +439,16 @@ run_batch <- function(i) {
     } else {
       thr <- list_thresholds[[skew]][[ncat]]
 
+      # The thresholds are applied to the (unstandardized) latent response
+      # variables, which have a population mean of 0 and variance of 1
       data_i <- sim_ord_data(
-        syntax  = model$syntax,
-        icc     = model$icc,
-        rsd     = model$rsd,
-        cluster = "cluster",
-        n       = n.i,
-        k       = k.i,
-        thr     = thr
+        syntax      = model$syntax,
+        icc         = icc.i,
+        cluster     = "cluster",
+        n           = n.i,
+        k           = k.i,
+        thr         = thr,
+        standardize = FALSE
       )
 
       ordered <- setdiff(colnames(data_i), "cluster")
@@ -605,9 +463,11 @@ run_batch <- function(i) {
       data_i   = data_i,
       ordered  = ordered,
       model    = model,
+      true     = true,
       id       = id,
       n.i      = n.i,
       k.i      = k.i,
+      icc.i    = icc.i,
       skew     = skew,
       ncat     = ncat,
       model.id = idx.modj,
@@ -625,8 +485,8 @@ run_batch <- function(i) {
     })
 
     write_log(sprintf(
-      "batch %d, iteration %d/%d (id = %d): model = %s, n = %d, k = %d, ncat = %s, skew = %s | %s",
-      i, j, K, id, names(models)[[idx.modj]], n.i, k.i, ncat, skew,
+      "batch %d, iteration %d/%d (id = %d): model = %s, n = %d, k = %d, icc = %.2f, ncat = %s, skew = %s | %s",
+      i, j, K, id, names(models)[[idx.modj]], n.i, k.i, icc.i, ncat, skew,
       paste(sprintf("%s: %.1fs, %s", names(results.ij),
                     vapply(results.ij, \(r) r$time[[1L]], numeric(1L)), status),
             collapse = " | ")

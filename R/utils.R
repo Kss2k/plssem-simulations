@@ -192,10 +192,30 @@ split_levels <- function(parTable) {
 }
 
 
+# `plssem:::simulateDataParTable()` standardizes the exogenous latent variables
+# in each sample (`Rfast::standardise()`), which reduces the Monte Carlo error
+# in the calibration of MC-PLS. When generating the data of the simulation
+# study this would remove a part of the sampling variability (e.g., with k
+# clusters the sample variance of the exogenous between level variables is
+# always one), so here the standardization is (temporarily) turned off.
+without_lv_standardization <- function(expr) {
+  ns   <- asNamespace("Rfast")
+  orig <- get("standardise", envir = ns)
+
+  utils::assignInNamespace("standardise", ns = "Rfast",
+                           function(x, center = TRUE, scale = TRUE) x)
+  on.exit(utils::assignInNamespace("standardise", orig, ns = "Rfast"), add = TRUE)
+
+  expr
+}
+
+
 # `n` is the sample size within each cluster, and `k` the number of clusters
 # (only used for multilevel models). For multilevel models, the parameters at
-# each level are standardized (within and between) and `icc` is the share of
-# the (total) variance of the indicators at the between level. 
+# each level are standardized (within and between) in the population, and
+# `icc` is the share of the (total) variance of the indicators at the between
+# level. Unlike in the calibration of MC-PLS, the latent variables are not
+# standardized in each sample (see `without_lv_standardization()`).
 sim_cont_data <- function(syntax, n, k = NULL, cluster = "cluster", icc = NULL, rsd = NULL) {
   parTable <- modsemify(syntax)
   parTable$est <- suppressWarnings(as.numeric(parTable$mod))
@@ -256,7 +276,7 @@ sim_cont_data <- function(syntax, n, k = NULL, cluster = "cluster", icc = NULL, 
     rsd     = rsd
   )
 
-  sim <- plssem:::simulateMultilevelData(
+  sim <- without_lv_standardization(plssem:::simulateMultilevelData(
     parStruct    = parStruct,
     parsed       = parsed,
     clusterSizes = rep(n, k),
@@ -264,7 +284,7 @@ sim_cont_data <- function(syntax, n, k = NULL, cluster = "cluster", icc = NULL, 
     seed         = NULL,
     is.hi.ord    = c(FALSE, FALSE),
     full         = c(FALSE, FALSE)
-  )
+  ))
 
   data <- as.data.frame(sim$ov)[parsed$ovs.all]
   data[[cluster]] <- sim$clusterIdx
@@ -273,8 +293,11 @@ sim_cont_data <- function(syntax, n, k = NULL, cluster = "cluster", icc = NULL, 
 }
 
 
-cut_data <- function(data, thr, choose = NULL) {
-  standardize <- \(x) (x - mean(x)) / sd(x)
+# If `standardize = TRUE` the variables are standardized (in the sample)
+# before they are cut, otherwise the thresholds are applied to the variables
+# as they are (e.g., if they are standardized in the population)
+cut_data <- function(data, thr, choose = NULL, standardize = TRUE) {
+  scale_x <- if (standardize) \(x) (x - mean(x)) / sd(x) else identity
 
   if (is.null(choose))
     choose <- colnames(data)
@@ -283,7 +306,7 @@ cut_data <- function(data, thr, choose = NULL) {
     var <- choose[[i]]
     x <- data[[var]]
     breaks <- c(-Inf, thr, Inf)
-    y <- cut(standardize(x), breaks = breaks)
+    y <- cut(scale_x(x), breaks = breaks)
     y <- as.integer(as.ordered(as.integer(y)))
 
     data[[var]] <- y
@@ -295,7 +318,8 @@ cut_data <- function(data, thr, choose = NULL) {
 }
 
 
-sim_ord_data <- function(syntax, n, thr = NULL, choose = NULL, cluster = "cluster", ...) {
+sim_ord_data <- function(syntax, n, thr = NULL, choose = NULL, cluster = "cluster",
+                         standardize = TRUE, ...) {
   cont <- sim_cont_data(syntax = syntax, n = n, cluster = cluster, ...)
 
   if (is.null(thr)) return(cont)
@@ -304,7 +328,7 @@ sim_ord_data <- function(syntax, n, thr = NULL, choose = NULL, cluster = "cluste
   if (is.null(choose))
     choose <- setdiff(colnames(cont), cluster)
 
-  cut_data(cont, thr = thr, choose = choose)
+  cut_data(cont, thr = thr, choose = choose, standardize = standardize)
 }
 
 

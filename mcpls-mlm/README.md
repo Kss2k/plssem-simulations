@@ -2,82 +2,77 @@
 
 Simulation study comparing the multilevel MC-PLS estimator in `plssem`
 (`pls(..., cluster = )`) with Mplus BAYES (via `modsem::modsem_mplus()`),
-using continuous and ordinal indicators.
+using continuous and ordinal indicators, in a two-level random intercept SEM.
 
-## Population models
+## Population model
 
-Two two-level SEMs, based on Cox & Kelcey (2025). See also Cox, Kelcey & Bai
-(2023). Both models share the same measurement model and level-2 model.
+The random intercept model of Depaoli & Clifton (2015, Figure 1): a latent
+covariate (X) and a latent outcome (Y) at both levels, each measured by three
+indicators. The residual variances of the indicators are free (non-zero) at
+both levels. In their (unstandardized) model the loadings and paths are 1, and
+with ICC = .02 the variances are .98 (X, residual of Y) and 1.74 (indicator
+residuals) within, and .02 and .035 between. All parameters are standardized
+at each level here:
 
-The loadings and ICCs are the standardized equivalents of Cox & Kelcey's
-model (their Table 1). In their model, the X and Z factors have unit variance,
-the loadings are 1, the error variances are .8 within and .2 between, and Y
-has residual variances of .8 within and .2 between.
+| Parameter          | Within (level 1) | Between (level 2) |
+|--------------------|------------------|-------------------|
+| Loadings X (3)     | .600             | .603              |
+| Loadings Y (3)     | .728             | .730              |
+| Structural         | `Yw ~ .707 Xw`   | `Yb ~ .707 Xb`    |
 
-| Parameter                    | Within (level 1) | Between (level 2)    |
-|------------------------------|------------------|----------------------|
-| Loadings X, Z (3 per factor) | .745 (ω = .79)   | .913 (ω = .94)       |
-| Loadings Y (3)               | .780             | .866                 |
-| Covariance                   | `Xw ~~ .25 Zw`   | `Xb ~~ .25 Zb`       |
-| Structural                   | (see below)      | `Yb ~ .4 Xb + .4 Zb` |
-
-The models differ in the within-level structural model:
-
-1. **`within_xz`** (within-level latent interaction):
-   `Yw ~ .4 Xw + .4 Zw + .2 Xw:Zw`.
-2. **`random_slope`** (cross-level interaction through a random slope):
-   `Yw ~ .4 Xw + rv("s") Xw + .4 Zw`, with `s ~ .5 Zb` at level 2.
-   - The slope SD is `rsd = .4`, so the slope in cluster j is `.4 + .4 s_j`.
-   - The implied cross-level interaction is .4 × .5 = .2, as in Cox & Kelcey.
-   - The random slope is written as a duplicated statement. The fixed effect
-     is removed from the estimation syntax by `get_estimation_syntax()`.
-
-- The ICC is .40 for the x and z indicators and .281 for the y indicators.
-- All parameters are standardized at each level. The structural model is thus
-  not identical to Cox & Kelcey's: there, Y doesn't have unit variance, so
-  their effects of .4 and .2 correspond to .36 and .18 (within) and .52
-  (between) on the standardized scale.
+- The ICC (the same for all indicators) is a design factor. The standardized
+  parameters at each level are the same for all ICCs.
 - The latent variables have different names at each level (`*w`/`*b`), as
   Mplus requires.
+- The data are generated without standardizing the latent variables in each
+  sample (see `without_lv_standardization()` in `R/utils.R`), and the
+  thresholds are applied to the latent response variables, which are
+  standardized in the population (`sim_ord_data(..., standardize = FALSE)`).
 
 ## Design
 
 | Factor                 | Levels                                          |
 |------------------------|-------------------------------------------------|
-| Model                  | `within_xz`, `random_slope`                     |
-| Cluster size (n)       | 20, 50                                          |
-| Number of clusters (k) | 30, 60, 90                                      |
-| Data                   | continuous                                      |
-|                        | ordinal: 2 or 5 categories × Symmetric/Moderate |
+| Cluster size (n)       | 5, 10, 20                                       |
+| Number of clusters (k) | 40, 50, 100, 200                                |
+| ICC                    | .02, .05, .10, .20, .40                         |
+| Data                   | continuous, 2 categories, 4 categories          |
 
-- This gives 2 × 6 × 5 = 60 cells, with R = 200 replications per `run.id`.
-- n and k follow Cox, Kelcey & Bai (2023) and Cox & Kelcey (2025).
-- The thresholds follow Rhemtulla et al. (2012) and Schubert et al. (2018).
+- This gives 3 × 4 × 5 × 3 = 180 cells, with R = 200 replications per `run.id`.
+- n, k and the ICCs follow Depaoli & Clifton (2015).
+- Binary data are cut at 0 (as in Depaoli & Clifton, 2015). The four
+  categories use the thresholds of Holtmann et al. (2016): -.5, 0 and .5 for a
+  latent response variable with variance 3.08, i.e., -.285, 0 and .285 when
+  standardized (proportions of about .39, .11, .11 and .39).
 
 ## Estimators
 
 - **MC-PLS:** `plssem::pls()` with 500 bootstrap samples for the SEs.
 - **Mplus:** `ESTIMATOR = BAYES` with default priors and
-  `BITERATIONS = (20000)`, as in Cox & Kelcey (2025).
+  `BITERATIONS = (20000)`. ML is not feasible, as it requires eight dimensions
+  of integration with ordinal indicators (Depaoli & Clifton, 2015).
 
 Both standardized and unstandardized estimates are recorded. True values are
 only defined for the standardized ones, so `true` is `NA` for the
-unstandardized rows. Level-2 parameters have the suffix `.l2`.
+unstandardized rows. Level-2 parameters have the suffix `.l2`. The ICCs
+(`icc.*`) are only estimated by MC-PLS.
 
-The slope SD (`rsd.s`) is only recorded for MC-PLS, because Mplus only
-reports the (unstandardized) slope variance. Mplus reports the fixed effect of
-the random slope as `s ~1`, so the unstandardized `Yw~Xw` is `NA` for Mplus.
-The standardized `Yw~Xw` is reported by both estimators.
+## Inadmissible solutions
+
+See `analyze.R`. A solution is inadmissible (separately for each estimator) if
+the estimator failed or flagged it as inadmissible, if a standardized loading
+or path is (at) one in absolute value, or if a standardized loading or path
+has a missing SE or an SE above one. Replications are dropped separately for
+each estimator. The SE/SD ratio and the coverage are only reported for cells
+with at least 100 admissible replications.
 
 ## References
 
-- Cox, K., & Kelcey, B. (2025). Comparing Bayesian estimation and
-  structural-after-measurement approaches for structural equation models with
-  latent interactions and complex data structures. *Behavior Research Methods,
-  57*, 320. https://doi.org/10.3758/s13428-025-02840-x
-- Cox, K., Kelcey, B., & Bai, ?. (2023). Croon's bias-corrected estimation for
-  multilevel structural equation models with latent interactions. *Structural
-  Equation Modeling, 30*(3), 467–480.
-- Rhemtulla, M., Brosseau-Liard, P. É., & Savalei, V. (2012). When can
-  categorical variables be treated as continuous? *Psychological Methods,
-  17*(3), 354–373. https://doi.org/10.1037/a0029315
+- Depaoli, S., & Clifton, J. P. (2015). A Bayesian approach to multilevel
+  structural equation modeling with continuous and dichotomous outcomes.
+  *Structural Equation Modeling, 22*(3), 327–351.
+  https://doi.org/10.1080/10705511.2014.937849
+- Holtmann, J., Koch, T., Lochner, K., & Eid, M. (2016). A comparison of ML,
+  WLSMV, and Bayesian methods for multilevel structural equation models in
+  small samples: A simulation study. *Multivariate Behavioral Research, 51*(5),
+  661–680. https://doi.org/10.1080/00273171.2016.1208074
