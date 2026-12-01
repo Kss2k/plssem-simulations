@@ -30,7 +30,7 @@ read <- function(path) {
 }
 
 
-methods_ordered <- c("MC-PLS", "Mplus")
+methods_ordered <- c("MC-PLS", "Bayes", "ML") # Bayes and ML are both Mplus, ML only for continuous data
 cond_levels     <- c("Continuous", "2 categories", "4 categories")
 
 # Minimum number of admissible replications (out of R = 200) in a cell for
@@ -38,9 +38,9 @@ cond_levels     <- c("Continuous", "2 categories", "4 categories")
 MIN_REPS <- 100
 
 # Only the standardized estimates have true values. The ICCs (`icc.*`) are only
-# estimated by MC-PLS (they are always NA for Mplus)
+# estimated by MC-PLS (they are always NA for Mplus, i.e., Bayes and ML)
 df <- do.call(rbind, lapply(paths, read)) |>
-  filter(type == "standardized", !(method == "Mplus" & startsWith(par, "icc."))) |>
+  filter(type == "standardized", !(method != "MC-PLS" & startsWith(par, "icc."))) |>
   mutate(
     bias   = est - true,
     method = factor(method, levels = methods_ordered, labels = methods_ordered),
@@ -53,7 +53,7 @@ df <- do.call(rbind, lapply(paths, read)) |>
 # A solution is inadmissible (separately for each estimator) if
 #   - the estimator failed, or flagged the solution as inadmissible
 #     (MC-PLS: e.g., a non positive definite construct correlation matrix;
-#     Mplus: no (finite) estimates, e.g., when the PSR criterion isn't met)
+#     Mplus: no (finite) estimates, e.g., when ML doesn't converge)
 #   - a standardized loading or path is (at) one in absolute value. MC-PLS is
 #     bounded, so such estimates are at the bound instead of exceeding it
 #   - a standardized loading or path has a missing standard error, or a
@@ -134,7 +134,7 @@ summarize_paper <- function(param, drop.inadmissible = TRUE) {
       sd       = sd(est, na.rm = TRUE),
       se       = mean(se, na.rm = TRUE),
       ratio    = se / sd,
-      # coverage of the 95% confidence (MC-PLS) or credible (Mplus) intervals
+      # coverage of the 95% confidence (MC-PLS, ML) or credible (Bayes) intervals
       coverage = mean(ci.lower <= true & true <= ci.upper, na.rm = TRUE),
       .groups  = "drop"
     ) |>

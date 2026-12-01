@@ -267,7 +267,7 @@ run_estimators <- function(methods,
                            seed) {
   methods <- match.arg(
     methods,
-    choices = c("MC-PLS", "Mplus"),
+    choices = c("MC-PLS", "Bayes", "ML"),
     several.ok = TRUE
   )
 
@@ -296,7 +296,8 @@ run_estimators <- function(methods,
         seed          = seed
       ),
 
-      "Mplus" = get_output(
+      # Mplus BAYES
+      "Bayes" = get_output(
         func             = est_mplus,
         data             = data_i,
         cluster          = "cluster",
@@ -304,13 +305,34 @@ run_estimators <- function(methods,
         true             = true,
         extra            = list(k = k.i, icc = icc.i),
         cleanup          = TRUE,
-        method           = "Mplus",
+        method           = "Bayes",
         processors       = 2,
         categorical      = ordered,
         estimator        = "bayes",
         # As in Depaoli & Clifton (2015): a fixed number of 50,000 iterations,
         # where the first half is discarded as burn-in (Mplus default)
         analysis.options = list(FBITERATIONS = "50000"),
+        n                = n.i,
+        id               = id,
+        skew             = skew,
+        ncat             = ncat,
+        model.id         = model.id,
+        seed             = seed
+      ),
+
+      # Mplus ML with robust standard errors (MLR), as in Depaoli & Clifton
+      # (2015). Only used for continuous data, as ordinal data would require
+      # eight dimensions of numerical integration.
+      "ML" = get_output(
+        func             = est_mplus,
+        data             = data_i,
+        cluster          = "cluster",
+        model            = model$syntax.est,
+        true             = true,
+        extra            = list(k = k.i, icc = icc.i),
+        cleanup          = TRUE,
+        method           = "ML",
+        estimator        = "mlr",
         n                = n.i,
         id               = id,
         skew             = skew,
@@ -461,7 +483,7 @@ run_batch <- function(i) {
     print_sep()
 
     results.ij <- run_estimators(
-      methods  = c("MC-PLS", "Mplus"),
+      methods  = if (ncat == "Inf") c("MC-PLS", "Bayes", "ML") else c("MC-PLS", "Bayes"),
       data_i   = data_i,
       ordered  = ordered,
       model    = model,
