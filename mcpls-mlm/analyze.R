@@ -9,7 +9,7 @@ library(scales)
 
 testfiles <- FALSE
 rdir <- "mcpls-mlm/results/"
-time.run.id <- "v2-rebekka" # computation times are only compared within one machine
+time.run.id <- "v1-rebekka" # computation times are only compared within one machine
 files <- dir(rdir)
 files <- files[endsWith(files, ".csv")]
 if (!testfiles) files <- files[!grepl("test", files) & !grepl("extra", files)]

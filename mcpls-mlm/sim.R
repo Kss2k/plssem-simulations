@@ -46,6 +46,59 @@ n.workers <- 12
 # Model+Parameters
 # ──────────────────────────────────────────────────────────────────────────────
 
+# Where the different parts of the setup come from:
+#
+# - Population model (structure and parameter values): Depaoli & Clifton
+#   (2015, Figure 1). The standardized loadings and paths are computed from
+#   their unstandardized values below.
+# - Design (n, k and the ICCs): Depaoli & Clifton (2015, "Design"). They
+#   additionally varied the invariance of the loadings across levels and the
+#   priors, which we don't.
+# - Two-level decomposition: each indicator is the sum of an (independent)
+#   within and between component, y_ij = y^W_ij + y^B_j (Muthén, 1994;
+#   Depaoli & Clifton, 2015, Eq. 2), scaled such that the ICC is
+#   Var(y^B) / (Var(y^B) + Var(y^W)) (Depaoli & Clifton, 2015, Eq. 7). See
+#   `sim_cont_data()` in `R/utils.R` and `plssem:::combineMultilevelData()`.
+# - Categorization: the ordinal indicators are cut from continuous latent
+#   response variables (Muthén, 1984). The ICCs, loadings and paths therefore
+#   refer to the latent response variables.
+#   - Binary: cut at 0, as in Depaoli & Clifton (2015, p. 331).
+#   - Four categories: the thresholds of Holtmann et al. (2016, Table 1),
+#     rescaled to standardized latent response variables (see below).
+# - Estimators:
+#   - Bayes (Mplus): 50,000 iterations with the first half as burn-in, as in
+#     Depaoli & Clifton (2015, "Design"). They used one chain, we use the
+#     Mplus default of two. We use the Mplus default priors (Depaoli & Clifton
+#     compared diffuse and (weakly) informative priors).
+#   - ML (Mplus MLR): as in Depaoli & Clifton (2015, "Estimator"), only for
+#     continuous data. With ordinal data ML requires eight dimensions of
+#     integration, and isn't feasible (Depaoli & Clifton, 2015, footnote 2;
+#     see also Holtmann et al., 2016, p. 663).
+#   - MC-PLS: 500 bootstrap samples for the standard errors, as in Slupphaug,
+#     Mehmetoglu & Mittner (2026).
+# - Not from the literature: all parameters are standardized at each level,
+#   and the ICC is varied without changing them (Depaoli & Clifton instead
+#   changed the variances); the latent variables aren't standardized in each
+#   sample (see `without_lv_standardization()` in `R/utils.R`).
+#
+# References:
+#   Depaoli, S., & Clifton, J. P. (2015). A Bayesian approach to multilevel
+#     structural equation modeling with continuous and dichotomous outcomes.
+#     Structural Equation Modeling, 22(3), 327-351.
+#     https://doi.org/10.1080/10705511.2014.937849
+#   Holtmann, J., Koch, T., Lochner, K., & Eid, M. (2016). A comparison of ML,
+#     WLSMV, and Bayesian methods for multilevel structural equation models in
+#     small samples: A simulation study. Multivariate Behavioral Research,
+#     51(5), 661-680. https://doi.org/10.1080/00273171.2016.1208074
+#   Muthén, B. (1984). A general structural equation model with dichotomous,
+#     ordered categorical, and continuous latent variable indicators.
+#     Psychometrika, 49(1), 115-132.
+#   Muthén, B. O. (1994). Multilevel covariance structure analysis.
+#     Sociological Methods & Research, 22(3), 376-398.
+#   Slupphaug, K. S., Mehmetoglu, M., & Mittner, M. (2026). Consistent
+#     estimates from biased estimators: Monte-Carlo consistent partial least
+#     squares for latent interaction models with ordinal indicators.
+
 # Random intercept model from Depaoli & Clifton (2015, Figure 1): a latent
 # covariate (X) and a latent outcome (Y) at both levels, each measured by three
 # indicators, with free (non-zero) residual variances at both levels. In their
@@ -57,7 +110,7 @@ n.workers <- 12
 sqrt(0.98 / (0.98 + 1.74)) # x, within
 #> [1] 0.6002450
 sqrt(1.96 / (1.96 + 1.74)) # y, within
-#> [1] 0.7278193
+#> [1] 0.7278253
 sqrt(0.02 / (0.02 + 0.035)) # x, between
 #> [1] 0.6030227
 sqrt(0.04 / (0.04 + 0.035)) # y, between
@@ -131,11 +184,17 @@ get_true_values <- function(syntax, icc = NULL) {
 }
 
 
-# Binary data are cut at the median, as in Depaoli & Clifton (2015). The
-# four-point data use the thresholds of Holtmann et al. (2016), -0.5, 0 and 0.5
-# for a latent response variable with variance 0.8^2 + 1.2^2 + 1 = 3.08, i.e.,
-# -0.285, 0 and 0.285 for the standardized variable (proportions of about
-# .39, .11, .11 and .39).
+# Binary data are cut at 0 (i.e., the median), as in Depaoli & Clifton (2015).
+# The four-point data use the thresholds of Holtmann et al. (2016, Table 1),
+# -0.5, 0 and 0.5. In their categorical model the latent response variables
+# have between loadings of 0.8, within loadings of 1.2, unit factor variances
+# and a within residual variance of 1 (theta parameterization), i.e., a
+# variance of 0.8^2 + 1.2^2 + 1 = 3.08 (and an ICC of .64 / 3.08 = .21, which
+# they report as .20). For the standardized latent response variables used
+# here, the thresholds are thus:
+round(c(-0.5, 0, 0.5) / sqrt(3.08), 3)
+#> [1] -0.285  0.000  0.285
+# giving proportions of about .39, .11, .11 and .39.
 list_thresholds <- list(
   Symmetric = list(`2` = c(0.00)),
   Holtmann  = list(`4` = c(-0.285, 0.00, 0.285))
@@ -376,10 +435,10 @@ total         <- R * K
 # need different seeds, to generate unique results.
 
 LOCAL_SEEDS <- c(
-  "v2-test"    = 2655087,
-  "v2-tuf"     = 3721239,
-  "v2-promax"  = 5728534,
-  "v2-rebekka" = 9082078
+  "v0-test"    = 2655087,
+  "v0-tuf"     = 3721239,
+  "v0-promax"  = 5728534,
+  "v0-rebekka" = 9082078
 )
 
 if (is.null(run.id)) {
