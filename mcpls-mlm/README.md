@@ -49,7 +49,8 @@ at each level here:
 
 - **MC-PLS:** `plssem::pls()` with 500 bootstrap samples for the SEs.
 - **Mplus:** `ESTIMATOR = BAYES` with default priors and
-  `BITERATIONS = (20000)`. ML is not feasible, as it requires eight dimensions
+  `FBITERATIONS = 50000`, i.e., a fixed number of 50,000 iterations with the
+  first half as burn-in, as in Depaoli & Clifton (2015). ML is not feasible, as it requires eight dimensions
   of integration with ordinal indicators (Depaoli & Clifton, 2015).
 
 Both standardized and unstandardized estimates are recorded. True values are
