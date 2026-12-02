@@ -134,7 +134,25 @@ models <- list(
          Yb =~ 0.730 * y1 + 0.730 * y2 + 0.730 * y3
          Yb  ~ 0.707 * Xb
     ',
-    ovs = c("x1", "x2", "x3", "y1", "y2", "y3")
+    ovs = c("x1", "x2", "x3", "y1", "y2", "y3"),
+    # For Mplus BAYES the between level factors are identified by fixing their
+    # (residual) variances to one, instead of fixing the first loadings. With
+    # the first loadings fixed, the Gibbs sampler often gets stuck with a
+    # between level variance of (practically) zero, and exploding loadings
+    # and paths (i.e., standardized estimates of zero), even with ICC = .40.
+    # The standardized solution is unaffected by the choice of identification.
+    syntax.bayes = '
+      level: 1
+         Xw =~ x1 + x2 + x3
+         Yw =~ y1 + y2 + y3
+         Yw  ~ Xw
+      level: 2
+         Xb =~ NA * x1 + x2 + x3
+         Yb =~ NA * y1 + y2 + y3
+         Yb  ~ Xb
+         Xb ~~ 1 * Xb
+         Yb ~~ 1 * Yb
+    '
   )
 )
 
@@ -360,7 +378,7 @@ run_estimators <- function(methods,
         func             = est_mplus,
         data             = data_i,
         cluster          = "cluster",
-        model            = model$syntax.est,
+        model            = model$syntax.bayes,
         true             = true,
         extra            = list(k = k.i, icc = icc.i),
         cleanup          = TRUE,
@@ -430,15 +448,15 @@ total         <- R * K
 # order / in parallel and still reproduce the sequential output exactly.
 
 # The run.id specifies the circumstance the script is running under
-# v0-test is for testing. The other run.ids (see below) specify
+# v1-test is for testing. The other run.ids (see below) specify
 # different computers running parallel simulations. They of course
 # need different seeds, to generate unique results.
 
 LOCAL_SEEDS <- c(
-  "v0-test"    = 2655087,
-  "v0-tuf"     = 3721239,
-  "v0-promax"  = 5728534,
-  "v0-rebekka" = 9082078
+  "v1-test"    = 1848823,
+  "v1-tuf"     = 7023740,
+  "v1-promax"  = 5733263,
+  "v1-rebekka" = 1680519
 )
 
 if (is.null(run.id)) {

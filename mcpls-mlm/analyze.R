@@ -24,6 +24,10 @@ ids   <- stats::setNames(paste(
 read <- function(path) {
   name <- last(stringr::str_split_1(path, "/"))
   df <- read.csv(path)
+  # Mplus prints `*********` for numbers which are too large for its output
+  # format (e.g., in degenerate solutions), these are set to `NA`
+  for (v in c("est", "se", "ci.lower", "ci.upper"))
+    df[[v]] <- suppressWarnings(as.numeric(df[[v]]))
   id <- ids[[name]]
   df$id <- paste0(id, "-", df$id)
   df
