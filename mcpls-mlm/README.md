@@ -1,7 +1,7 @@
 # MC-PLS for multilevel SEMs
 
 Simulation study comparing the multilevel MC-PLS estimator in `plssem`
-(`pls(..., cluster = )`) with Mplus BAYES and ML (via `modsem::modsem_mplus()`),
+(`pls(..., cluster = )`) with Mplus BAYES, ML and WLSMV (via `modsem::modsem_mplus()`),
 using continuous and ordinal indicators, in a two-level random intercept SEM.
 
 ## Population model
@@ -54,12 +54,14 @@ at each level here:
 - **ML:** Mplus `ESTIMATOR = MLR` (as in Depaoli & Clifton, 2015), only for
   continuous data. With ordinal indicators ML requires eight dimensions of
   numerical integration (Depaoli & Clifton, 2015), and isn't feasible.
+- **WLSMV:** Mplus `ESTIMATOR = WLSMV`, only for ordinal data, as in Depaoli &
+  Clifton (2015, WLSM for binary data) and Holtmann et al. (2016).
 
 Both standardized and unstandardized estimates are recorded. True values are
 only defined for the standardized ones, so `true` is `NA` for the
 unstandardized rows. Level-2 parameters have the suffix `.l2`. The ICCs
 (`icc.*`) are only estimated by MC-PLS. The `method` column is `MC-PLS`,
-`Bayes` or `ML`.
+`Bayes`, `ML` or `WLSMV`.
 
 ## Inadmissible solutions
 

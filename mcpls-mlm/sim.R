@@ -74,6 +74,8 @@ n.workers <- 12
 #     continuous data. With ordinal data ML requires eight dimensions of
 #     integration, and isn't feasible (Depaoli & Clifton, 2015, footnote 2;
 #     see also Holtmann et al., 2016, p. 663).
+#   - WLSMV (Mplus): only for ordinal data, as in Depaoli & Clifton (2015,
+#     WLSM for binary data) and Holtmann et al. (2016).
 #   - MC-PLS: 500 bootstrap samples for the standard errors, as in Slupphaug,
 #     Mehmetoglu & Mittner (2026).
 # - Not from the literature: all parameters are standardized at each level,
@@ -313,17 +315,24 @@ est_mplus <- function(model, data, ...) {
     spar[[nm]] <- remap(spar[[nm]])
   }
 
-  # The confidence intervals are the 95% (posterior) credible intervals
+  # The confidence intervals are the 95% (posterior) credible intervals for
+  # BAYES, and (Wald) confidence intervals for ML and WLSMV
   coef <- rbind(
     cbind(spar$est, spar$std.error, spar$ci.lower, spar$ci.upper),
     cbind(upar$est, upar$std.error, upar$ci.lower, upar$ci.upper)
   )
 
+  # Mplus prints 999 for undefined values (e.g., standardized estimates with
+  # a negative variance), and asterisks for values which are too large
+  coef <- matrix(suppressWarnings(as.numeric(coef)), nrow = NROW(coef))
+  coef[coef %in% 999] <- NA
+  coef[is.na(coef[, 1L]) | is.na(coef[, 2L]), 3:4] <- NA # (Wald) intervals of undefined values
+
   rownames(coef) <- c(par_keys(spar, "standardized"), par_keys(upar, "unstandardized"))
   colnames(coef) <- c("est", "se", "ci.lower", "ci.upper")
 
   # Non-converged models don't produce estimates (i.e., `modsem_mplus()` fails)
-  attr(coef, "admissible") <- all(is.finite(spar$est))
+  attr(coef, "admissible") <- all(is.finite(coef[seq_len(NROW(spar)), "est"]))
 
   coef
 }
@@ -344,7 +353,7 @@ run_estimators <- function(methods,
                            seed) {
   methods <- match.arg(
     methods,
-    choices = c("MC-PLS", "Bayes", "ML"),
+    choices = c("MC-PLS", "Bayes", "ML", "WLSMV"),
     several.ok = TRUE
   )
 
@@ -410,6 +419,27 @@ run_estimators <- function(methods,
         cleanup          = TRUE,
         method           = "ML",
         estimator        = "mlr",
+        n                = n.i,
+        id               = id,
+        skew             = skew,
+        ncat             = ncat,
+        model.id         = model.id,
+        seed             = seed
+      ),
+
+      # Mplus WLSMV, only for ordinal data. As in Depaoli & Clifton (2015,
+      # WLSM for binary data) and Holtmann et al. (2016, WLSMV)
+      "WLSMV" = get_output(
+        func             = est_mplus,
+        data             = data_i,
+        cluster          = "cluster",
+        model            = model$syntax.est,
+        true             = true,
+        extra            = list(k = k.i, icc = icc.i),
+        cleanup          = TRUE,
+        method           = "WLSMV",
+        categorical      = ordered,
+        estimator        = "wlsmv",
         n                = n.i,
         id               = id,
         skew             = skew,
@@ -560,7 +590,7 @@ run_batch <- function(i) {
     print_sep()
 
     results.ij <- run_estimators(
-      methods  = if (ncat == "Inf") c("MC-PLS", "Bayes", "ML") else c("MC-PLS", "Bayes"),
+      methods  = if (ncat == "Inf") c("MC-PLS", "Bayes", "ML") else c("MC-PLS", "Bayes", "WLSMV"),
       data_i   = data_i,
       ordered  = ordered,
       model    = model,
