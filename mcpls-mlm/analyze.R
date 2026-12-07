@@ -54,24 +54,30 @@ df <- do.call(rbind, lapply(paths, read)) |>
     ), levels = cond_levels)
   )
 
-# A solution is inadmissible (separately for each estimator) if
-#   - the estimator failed, or flagged the solution as inadmissible
-#     (MC-PLS: e.g., a non positive definite construct correlation matrix;
-#     Mplus: no (finite) estimates, e.g., when ML or WLSMV doesn't converge)
-#   - a standardized loading or path is (at) one in absolute value. MC-PLS is
-#     bounded, so such estimates are at the bound instead of exceeding it
-#   - a standardized loading or path has a missing standard error, or a
-#     standard error above one (e.g., Mplus solutions where the between level
-#     factor variance collapses to zero)
+# As in Slupphaug et al. (2026), we distinguish between poor point estimates
+# and poor standard errors (separately for each estimator):
+#
+# - `admissible` (point estimates): the estimator didn't fail or flag the
+#   solution as inadmissible (MC-PLS: e.g., a non positive definite construct
+#   correlation matrix; Mplus: no (finite) estimates, e.g., when ML or WLSMV
+#   doesn't converge), and no standardized loading or path is missing or
+#   exceeds one in absolute value (e.g., Heywood cases for ML and WLSMV). The
+#   MC-PLS root-finding algorithm is bounded, and estimates at the bound (e.g.,
+#   a loading of 0.999) are the best attainable solution within the bounds of
+#   the problem, and thus admissible.
+# - `admissible.se` (standard errors): the solution is admissible, and no
+#   standardized loading or path has a missing standard error or a standard
+#   error above one (e.g., MC-PLS solutions at the bound, or Mplus solutions
+#   where the between level factor variance collapses to zero).
+#
 # A between level ICC (or variance) close to zero is not an inadmissible
 # solution in itself.
 df <- df |>
   group_by(id, method) |>
   mutate(
-    is.lvpar   = !startsWith(par, "icc."),
-    admissible = all(admissible) &
-      !any(is.lvpar & (is.na(est) | abs(est) >= 0.999)) &
-      !any(is.lvpar & (is.na(se) | se > 1))
+    is.lvpar      = !startsWith(par, "icc."),
+    admissible    = all(admissible) & !any(is.lvpar & (is.na(est) | abs(est) > 1)),
+    admissible.se = admissible & !any(is.lvpar & (is.na(se) | se > 1))
   ) |>
   ungroup()
 
@@ -96,12 +102,13 @@ par2tex <- list(
 # Replications are dropped separately for each estimator (not jointly), so the
 # replications of one estimator are not selected by the failures of the other.
 tbl_inadmissible <- df |>
-  distinct(id, method, cond, n, k, icc, admissible) |>
+  distinct(id, method, cond, n, k, icc, admissible, admissible.se) |>
   group_by(method, cond, n, k, icc) |>
   summarize(
     nruns         = n(),
     ninadmissible = sum(!admissible),
     p             = 100 * mean(!admissible),
+    p.se          = 100 * mean(!admissible.se), # including inadmissible solutions
     .groups       = "drop"
   )
 
@@ -124,8 +131,11 @@ plot_inadmissible <- tbl_inadmissible |>
 # Summaries and plots
 # ──────────────────────────────────────────────────────────────────────────────
 # Bias is mean based when inadmissible solutions are dropped, and median based
-# when they are kept. The SE/SD ratio and the coverage are only reported for
-# cells with at least `MIN_REPS` admissible replications.
+# when they are kept. As in Slupphaug et al. (2026), the mean SE and the
+# coverage are computed from the solutions with admissible standard errors
+# (`admissible.se`), and the SD from all admissible solutions. The SE/SD ratio
+# and the coverage are only reported for cells with at least `MIN_REPS`
+# replications with admissible standard errors.
 summarize_paper <- function(param, drop.inadmissible = TRUE) {
   E <- if (drop.inadmissible) mean else median
 
@@ -134,18 +144,19 @@ summarize_paper <- function(param, drop.inadmissible = TRUE) {
     group_by(method, cond, n, k, icc, par) |>
     summarize(
       reps     = n(),
+      reps.se  = sum(admissible.se),
       bias     = E(bias, na.rm = TRUE),
       sd       = sd(est, na.rm = TRUE),
-      se       = mean(se, na.rm = TRUE),
+      se       = mean(se[admissible.se], na.rm = TRUE),
       ratio    = se / sd,
       # coverage of the 95% confidence (MC-PLS, ML, WLSMV) or credible (Bayes) intervals
-      coverage = mean(ci.lower <= true & true <= ci.upper, na.rm = TRUE),
+      coverage = mean((ci.lower <= true & true <= ci.upper)[admissible.se], na.rm = TRUE),
       .groups  = "drop"
     ) |>
     mutate(
       enough   = reps >= MIN_REPS,
-      ratio    = ifelse(enough, ratio, NA_real_),
-      coverage = ifelse(enough, coverage, NA_real_),
+      ratio    = ifelse(reps.se >= MIN_REPS, ratio, NA_real_),
+      coverage = ifelse(reps.se >= MIN_REPS, coverage, NA_real_),
       par      = factor(par, levels = param, labels = unlist(par2tex[param])),
       nk       = factor(sprintf("n = %d, k = %d", n, k),
                         levels = unlist(lapply(sort(unique(df$n)), \(n)

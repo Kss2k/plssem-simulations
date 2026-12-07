@@ -65,12 +65,21 @@ unstandardized rows. Level-2 parameters have the suffix `.l2`. The ICCs
 
 ## Inadmissible solutions
 
-See `analyze.R`. A solution is inadmissible (separately for each estimator) if
-the estimator failed or flagged it as inadmissible, if a standardized loading
-or path is (at) one in absolute value, or if a standardized loading or path
-has a missing SE or an SE above one. Replications are dropped separately for
-each estimator. The SE/SD ratio and the coverage are only reported for cells
-with at least 100 admissible replications.
+See `analyze.R`. As in Slupphaug et al. (2026), poor point estimates and poor
+standard errors are distinguished, separately for each estimator:
+
+- A solution is inadmissible if the estimator failed or flagged it as
+  inadmissible, or if a standardized loading or path is missing or exceeds one
+  in absolute value. MC-PLS estimates at the bound of the root-finding
+  algorithm (e.g., a loading of 0.999) are the best attainable solution, and
+  thus admissible.
+- The standard errors of an (admissible) solution are inadmissible if a
+  standardized loading or path has a missing SE or an SE above one.
+
+Bias is computed from the admissible solutions, and the SE/SD ratio and the
+coverage from the solutions with admissible SEs (the SD from all admissible
+solutions). The SE/SD ratio and the coverage are only reported for cells with
+at least 100 replications with admissible SEs.
 
 ## References
 
