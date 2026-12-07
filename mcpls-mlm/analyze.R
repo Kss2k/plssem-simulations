@@ -93,7 +93,11 @@ par2tex <- list(
   `Yb=~y1.l2` = "lambda[4]^B",
   `Yb=~y2.l2` = "lambda[5]^B",
   `icc.x1`    = "ICC[1]",
-  `icc.y1`    = "ICC[4]"
+  `icc.x2`    = "ICC[2]",
+  `icc.x3`    = "ICC[3]",
+  `icc.y1`    = "ICC[4]",
+  `icc.y2`    = "ICC[5]",
+  `icc.y3`    = "ICC[6]"
 )
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -113,19 +117,6 @@ tbl_inadmissible <- df |>
   )
 
 print(tbl_inadmissible, n = 500)
-
-plot_inadmissible <- tbl_inadmissible |>
-  mutate(n = factor(sprintf("n = %d", n), levels = sprintf("n = %d", sort(unique(n)))),
-         k = factor(k), icc = factor(icc)) |>
-  ggplot(aes(x = icc, y = k, fill = p)) +
-  geom_tile() +
-  geom_text(aes(label = sprintf("%.0f", p)), size = 3) +
-  facet_grid(rows = vars(method, cond), cols = vars(n)) +
-  scale_fill_gradient(low = "white", high = "red", limits = c(0, 100),
-                      name = "Inadmissible (%)") +
-  xlab("ICC") +
-  ylab("Number of clusters (k)") +
-  theme_bw()
 
 # ──────────────────────────────────────────────────────────────────────────────
 # Summaries and plots
@@ -172,71 +163,136 @@ paper_theme <- function() {
   )
 }
 
-# One figure per parameter set and data condition: rows = n x k, columns =
-# parameters, x = ICC. Cells with fewer than `MIN_REPS` admissible
+# The same colour and shape for each estimator in all figures (Okabe-Ito)
+method_colours <- c(`MC-PLS` = "#D55E00", Bayes = "#0072B2", ML = "#009E73", WLSMV = "#CC79A7")
+method_shapes  <- c(`MC-PLS` = 16, Bayes = 17, ML = 15, WLSMV = 18)
+scale_method   <- function() list(
+  scale_colour_manual(values = method_colours, drop = FALSE),
+  scale_shape_manual(values = method_shapes, drop = FALSE)
+)
+
+# Facet labels: rows = data condition x cluster size, columns = number of clusters
+label_cells <- function(x) {
+  mutate(x,
+    rowlab = factor(sprintf("%s, n = %d", cond, n),
+                    levels = unlist(lapply(cond_levels, \(c) sprintf("%s, n = %d", c, sort(unique(df$n)))))),
+    collab = factor(sprintf("k = %d", k), levels = sprintf("k = %d", sort(unique(df$k))))
+  )
+}
+
+# One figure per parameter: rows = data condition x n, columns = k, x = ICC.
+# Bias is shown with +/- 1 MCSD. Cells with fewer than `MIN_REPS` admissible
 # replications are shown with hollow points.
-plot_bias_paper <- function(param, cond, drop.inadmissible = TRUE) {
-  dodge <- position_dodge(width = 0.5)
+plot_bias_paper <- function(param, drop.inadmissible = TRUE) {
+  dodge <- position_dodge(width = 0.6)
 
   summarize_paper(param, drop.inadmissible = drop.inadmissible) |>
-    filter(cond == !!cond) |>
+    label_cells() |>
     ggplot(aes(x = factor(icc), y = bias, colour = method, group = method,
                ymin = bias - sd, ymax = bias + sd)) +
     geom_hline(yintercept = 0, linewidth = 0.3) +
-    geom_errorbar(position = dodge, width = 0.3) +
-    geom_point(aes(shape = enough), position = dodge, size = 2) +
-    scale_shape_manual(values = c(`TRUE` = 16, `FALSE` = 1), guide = "none") +
-    facet_grid(
-      rows = vars(nk), cols = vars(par), scales = "free_y",
-      labeller = labeller(par = label_parsed, nk = label_value)
-    ) +
+    geom_errorbar(position = dodge, width = 0.4, linewidth = 0.4) +
+    geom_point(aes(shape = method, alpha = enough), position = dodge, size = 2) +
+    scale_alpha_manual(values = c(`TRUE` = 1, `FALSE` = 0.35), guide = "none") +
+    scale_method() +
+    facet_grid(rows = vars(rowlab), cols = vars(collab), scales = "free_y") +
     ylab(if (drop.inadmissible) "Bias" else "Median Bias") +
     xlab("ICC") +
     paper_theme()
 }
 
-plot_se_sd_ratio_paper <- function(param, cond) {
+plot_se_sd_ratio_paper <- function(param) {
   summarize_paper(param) |>
-    filter(cond == !!cond) |>
+    label_cells() |>
     ggplot(aes(x = factor(icc), y = ratio, colour = method, shape = method, group = method)) +
     annotate("rect",
       xmin = -Inf, xmax = Inf, ymin = 0.9, ymax = 1.1,
       fill = "grey", alpha = 0.4
     ) +
-    geom_line(linewidth = 0.5) +
-    geom_point(size = 2) +
-    facet_grid(
-      rows = vars(nk), cols = vars(par),
-      labeller = labeller(par = label_parsed, nk = label_value)
-    ) +
+    geom_line(linewidth = 0.5, na.rm = TRUE) +
+    geom_point(size = 2, na.rm = TRUE) +
+    scale_method() +
+    facet_grid(rows = vars(rowlab), cols = vars(collab)) +
+    coord_cartesian(ylim = c(0.5, 2.5)) +
     ylab("SE/SD") +
     xlab("ICC") +
     paper_theme()
 }
 
-plot_coverage_paper <- function(param, cond) {
+plot_coverage_paper <- function(param) {
   # Monte Carlo error of the coverage of a 95% interval, with R = 200 replications
   mc.se <- sqrt(0.95 * 0.05 / 200)
 
   summarize_paper(param) |>
-    filter(cond == !!cond) |>
+    label_cells() |>
     ggplot(aes(x = factor(icc), y = coverage, colour = method, shape = method, group = method)) +
     annotate("rect",
       xmin = -Inf, xmax = Inf, ymin = 0.95 - 2 * mc.se, ymax = 0.95 + 2 * mc.se,
       fill = "grey", alpha = 0.4
     ) +
     geom_hline(yintercept = 0.95, linewidth = 0.3) +
-    geom_line(linewidth = 0.5) +
-    geom_point(size = 2) +
-    facet_grid(
-      rows = vars(nk), cols = vars(par),
-      labeller = labeller(par = label_parsed, nk = label_value)
-    ) +
+    geom_line(linewidth = 0.5, na.rm = TRUE) +
+    geom_point(size = 2, na.rm = TRUE) +
+    scale_method() +
+    facet_grid(rows = vars(rowlab), cols = vars(collab)) +
     scale_y_continuous(labels = scales::label_percent(accuracy = 1)) +
+    coord_cartesian(ylim = c(0.8, 1)) +
     ylab("Coverage (95% interval)") +
     xlab("ICC") +
     paper_theme()
 }
+
+# Percentage of inadmissible point estimates (`p`), or of solutions without
+# admissible standard errors (`p.se`)
+plot_inadmissible_paper <- function(measure = c("p", "p.se")) {
+  measure <- match.arg(measure)
+
+  tbl_inadmissible |>
+    mutate(value = .data[[measure]]) |>
+    label_cells() |>
+    ggplot(aes(x = factor(icc), y = value, colour = method, shape = method, group = method)) +
+    geom_line(linewidth = 0.5) +
+    geom_point(size = 2) +
+    scale_method() +
+    facet_grid(rows = vars(rowlab), cols = vars(collab)) +
+    scale_y_continuous(limits = c(0, 100)) +
+    ylab(if (measure == "p") "Inadmissible solutions (%)" else "Solutions without admissible SEs (%)") +
+    xlab("ICC") +
+    paper_theme()
+}
+
+# Figures for the manuscript
+plot_inadmissible_main   <- plot_inadmissible_paper("p")
+plot_inadmissible_se     <- plot_inadmissible_paper("p.se")
+plot_bias_gw             <- plot_bias_paper("Yw~Xw")
+plot_bias_gb             <- plot_bias_paper("Yb~Xb.l2")
+plot_bias_lx1b           <- plot_bias_paper("Xb=~x1.l2")
+plot_bias_ly1b           <- plot_bias_paper("Yb=~y1.l2")
+plot_bias_lx1w           <- plot_bias_paper("Xw=~x1")
+plot_bias_gw_all         <- plot_bias_paper("Yw~Xw", drop.inadmissible = FALSE)
+plot_bias_gb_all         <- plot_bias_paper("Yb~Xb.l2", drop.inadmissible = FALSE)
+plot_bias_lx1b_all       <- plot_bias_paper("Xb=~x1.l2", drop.inadmissible = FALSE)
+plot_se_sd_ratio_gw      <- plot_se_sd_ratio_paper("Yw~Xw")
+plot_se_sd_ratio_gb      <- plot_se_sd_ratio_paper("Yb~Xb.l2")
+plot_se_sd_ratio_lx1b    <- plot_se_sd_ratio_paper("Xb=~x1.l2")
+plot_coverage_gw         <- plot_coverage_paper("Yw~Xw")
+plot_coverage_gb         <- plot_coverage_paper("Yb~Xb.l2")
+plot_coverage_lx1b       <- plot_coverage_paper("Xb=~x1.l2")
+
+# Intraclass correlations (MC-PLS only), averaged over the indicators and the
+# n x k combinations (SE/SD and coverage only for cells with enough
+# replications with admissible SEs)
+tbl_icc_paper <- summarize_paper(paste0("icc.", c("x1", "x2", "x3", "y1", "y2", "y3"))) |>
+  filter(method == "MC-PLS") |>
+  group_by(Data = cond, ICC = icc) |>
+  summarize(
+    Bias       = mean(bias),
+    `SE/SD`    = mean(ratio, na.rm = TRUE),
+    Coverage   = mean(coverage, na.rm = TRUE),
+    `Cells`    = sum(!is.na(ratio)) / 6, # out of 12 n x k combinations
+    .groups    = "drop"
+  ) |>
+  mutate(across(c(`SE/SD`, Coverage), \(x) ifelse(is.nan(x), NA_real_, x)))
 
 # Computation time
 plot_time_paper <- df |>
@@ -249,6 +305,7 @@ plot_time_paper <- df |>
              linetype = n, group = interaction(method, n))) +
   geom_line() +
   geom_point(size = 2) +
+  scale_method() +
   scale_y_log10() +
   scale_linetype_discrete(name = "Cluster size (n)") +
   facet_wrap(~cond) +
@@ -269,10 +326,9 @@ reps_paper <- df |>
   count(method, cond, n, k, icc, name = "reps")
 
 if (FALSE) {
-  print(plot_inadmissible)
-  print(plot_bias_paper(c("Yw~Xw", "Yb~Xb.l2"), cond = "Continuous"))
-  print(plot_bias_paper(c("Xb=~x1.l2", "Yb=~y1.l2", "icc.x1"), cond = "2 categories"))
-  print(plot_se_sd_ratio_paper(c("Yw~Xw", "Yb~Xb.l2"), cond = "4 categories"))
-  print(plot_coverage_paper(c("Yw~Xw", "Yb~Xb.l2"), cond = "4 categories"))
+  print(plot_inadmissible_main)
+  print(plot_bias_gb)
+  print(plot_se_sd_ratio_gb)
+  print(plot_coverage_gb)
   print(plot_time_paper)
 }
