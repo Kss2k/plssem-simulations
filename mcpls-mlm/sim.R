@@ -291,6 +291,12 @@ est_pls <- function(model, data, ...) {
   # NOTE: `checkIfParTableIsAdmissible()` doesn't work for multilevel models
   attr(coef, "admissible") <- is_admissible(fit)
 
+  # Parameters at the bounds of the root-finding algorithm (best attainable
+  # solution within the bounds; reported by plssem > 0.2.1)
+  at.bound <- fit@status$at.bound
+  if (!is.null(at.bound))
+    attr(coef, "at.bound") <- c(paste0("standardized:", at.bound), paste0("unstandardized:", at.bound))
+
   coef
 }
 

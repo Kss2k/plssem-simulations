@@ -28,6 +28,8 @@ read <- function(path) {
   # format (e.g., in degenerate solutions), these are set to `NA`
   for (v in c("est", "se", "ci.lower", "ci.upper"))
     df[[v]] <- suppressWarnings(as.numeric(df[[v]]))
+  # Older result files don't record the parameters at the bounds of MC-PLS
+  if (is.null(df$at.bound)) df$at.bound <- NA
   id <- ids[[name]]
   df$id <- paste0(id, "-", df$id)
   df

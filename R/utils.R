@@ -83,6 +83,7 @@ get_output <- function(func,
     ncat = ncat,
     model.id = model.id,
     admissible = FALSE,
+    at.bound = NA,
     time = NA
   )
 
@@ -109,6 +110,11 @@ get_output <- function(func,
           output$ci.upper <- est[idx, "ci.upper"]
         }
         output$admissible <- attr(est, "admissible")
+
+        # Parameters at the bounds of the MC-PLS root-finding algorithm, if
+        # reported by the estimator (keys as in `est`)
+        if (!is.null(attr(est, "at.bound")))
+          output$at.bound <- key %in% attr(est, "at.bound")
 
         if (length(results$warnings)) {
           msg <- paste0(results$warnings, collapse = ";")
