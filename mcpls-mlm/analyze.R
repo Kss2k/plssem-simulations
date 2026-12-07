@@ -140,7 +140,7 @@ summarize_paper <- function(param, drop.inadmissible = TRUE) {
   E <- if (drop.inadmissible) mean else median
 
   df |>
-    filter(par %in% param, !(drop.inadmissible & !admissible)) |>
+    filter(par %in% param, !is.na(est), !(drop.inadmissible & !admissible)) |>
     group_by(method, cond, n, k, icc, par) |>
     summarize(
       reps     = n(),
