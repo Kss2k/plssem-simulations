@@ -1,0 +1,92 @@
+# MC-PLS for multilevel SEMs with latent interactions and a binary outcome
+
+Simulation study comparing the multilevel MC-PLS estimator in `plssem`
+(`pls(..., cluster = )`) with Mplus BAYES, with default (Bayes) and
+informative (Bayes-IN) priors (via `modsem::modsem_mplus()`). It uses the
+two-level SEMs with a within-level, cross-level or between-level latent
+interaction of Cox & Kelcey (2025), where the latent outcome is replaced by a
+single binary observed outcome `y`.
+
+## Population models
+
+Cox & Kelcey (2025, Figure 1, Table 1). There are three factors at each level:
+X and Z have three continuous indicators each, and Y has the single binary
+indicator `y`. In their unstandardized model, the loadings are 1, the factor
+variances are 1, and Cov(X, Z) = .25 at both levels. The residual variances of
+the indicators and of Y are .8 (within) and .2 (between). The main effects are
+.4 and the interaction is .2. All parameters are standardized at each level
+here (see `sim.R`):
+
+| Model   | Level 1 (within)               | Level 2 (between)              |
+|---------|--------------------------------|--------------------------------|
+| within  | `Yw ~ .359 Xw + .359 Zw + .179 Xw:Zw` | `Yb ~ .516 Xb + .516 Zb`  |
+| cross   | `Yw ~ .359 Xw + .359 Zw + .180 Xw:Zb` | `Yb ~ .516 Xb + .516 Zb`  |
+| between | (no predictors)                | `Yb ~ .499 Xb + .499 Zb + .250 Xb:Zb` |
+
+- **Loadings:** .745 (within) and .913 (between).
+- **ICCs:** .40 for the indicators of X and Z. The ICC of y\* follows from the
+  model: .326 for the within and cross models, .445 for the between model.
+- **Interaction scaling:** the interaction is the effect of the product of the
+  standardized factors. With a cross-level product, the within level variance
+  of Y is pooled over the clusters (Var(Xw Zb) = 1).
+- **Thresholds:** y is cut from its latent response variable, which is
+  standardized in the population (`sim_ord_data(..., standardize = FALSE)`).
+
+## Design
+
+| Factor                 | Levels                                                    |
+|------------------------|-----------------------------------------------------------|
+| Model                  | within, cross, between                                    |
+| Cluster size (n)       | 20, 50                                                    |
+| Number of clusters (k) | 30, 60, 90                                                |
+| Threshold of y         | 0 (Symmetric), .36 (Moderate), 1.04 (Extreme), −.36 (Alt.Mod), −1.04 (Alt.Ext) |
+
+- **Cells:** 3 × 2 × 3 × 5 = 90 cells, with R = 200 replications per `run.id`.
+- **Sample sizes:** n and k follow Cox & Kelcey (2025).
+- **Thresholds:** these are the binary conditions of Slupphaug, Mehmetoglu &
+  Mittner (2026), based on Rhemtulla et al. (2012). The Alt.\* conditions
+  mirror the others, except for the sign of the interaction relative to the
+  main effects.
+
+## Estimators
+
+- **MC-PLS:** `plssem::pls()` with 500 bootstrap samples for the SEs.
+- **Bayes:** Mplus `ESTIMATOR = BAYES` with default priors. The factor variances
+  are fixed to 1 at both levels, and the ANALYSIS settings come from Cox &
+  Kelcey's Mplus scripts (OSF): `BITERATIONS = 20000 (0)`, `VARIANCE = 0.01`
+  and `burnin = (10000)`.
+  - **Non-convergence:** a fit that doesn't reach the PSR criterion within
+    20,000 iterations returns no estimates and is recorded as failed.
+  - **`VARIANCE = 0.01`:** the cross-level model needs it. Without it, the
+    chains didn't converge within 20,000 iterations, even with k = 300.
+  - **`burnin`:** it didn't change the chains in our tests.
+  - **Not copied:** their between-level `x21 x22 x23 on x21@0;`, which didn't
+    change the chains either.
+- **Bayes-IN:** as Bayes, but with the priors of Cox & Kelcey's BAYES-IN script,
+  rescaled to our metric:
+  - **Loadings:** N(.577, .267) (within) and N(.577, .067) (between). Theirs are
+    N(1, .8) and N(1, .2), i.e., the prior variance is the residual variance
+    of the indicators.
+  - **Paths:** N(pop, 1), i.e., .447 for the main effects and .224 for the
+    interaction.
+  - **Between-level residual variance of y\*:** IG(3, 0.5), with mean .25 (the
+    true value), as in their IG(3, 2 * pop).
+- **Standardized Mplus estimates:** computed in MODEL CONSTRAINT (`:=`), using
+  the definitions of the true values (see `mplus_syntax()`). With a binary y
+  (probit), Mplus fixes the within-level residual variance of y\* to 1.
+
+The `method` column is `MC-PLS`, `Bayes` or `Bayes-IN`. Level-2 parameters
+have the suffix `.l2`. The ICCs (`icc.*`) are only estimated by MC-PLS.
+
+## References
+
+- Cox, K., & Kelcey, B. (2025). Comparing Bayesian estimation and
+  structural-after-measurement approaches for structural equation models with
+  latent interactions and complex data structures. *Behavior Research Methods,
+  57*, 320.
+- Rhemtulla, M., Brosseau-Liard, P. É., & Savalei, V. (2012). When can
+  categorical variables be treated as continuous? *Psychological Methods,
+  17*(3), 354–373.
+- Slupphaug, K. S., Mehmetoglu, M., & Mittner, M. (2026). Consistent estimates
+  from biased estimators: Monte-Carlo consistent partial least squares for
+  latent interaction models with ordinal indicators.
