@@ -9,9 +9,11 @@ single binary observed outcome `y`.
 
 ## Population models
 
-Cox & Kelcey (2025, Figure 1, Table 1). There are three factors at each level:
-X and Z have three continuous indicators each, and Y has the single binary
-indicator `y`. In their unstandardized model, the loadings are 1, the factor
+Cox & Kelcey (2025, Figure 1, Table 1). In the within and cross models there
+are three factors at each level: X and Z have three continuous indicators
+each, and Y has the single binary indicator `y`. In the between model, X and Z
+and their indicators are located solely at the between level (their Eq. 6 and
+Figure 1c), so `y` is the only variable at both levels. In their unstandardized model, the loadings are 1, the factor
 variances are 1, and Cov(X, Z) = .25 at both levels. The residual variances of
 the indicators and of Y are .8 (within) and .2 (between). The main effects are
 .4 and the interaction is .2. All parameters are standardized at each level
@@ -21,11 +23,13 @@ here (see `sim.R`):
 |---------|--------------------------------|--------------------------------|
 | within  | `Yw ~ .359 Xw + .359 Zw + .179 Xw:Zw` | `Yb ~ .516 Xb + .516 Zb`  |
 | cross   | `Yw ~ .359 Xw + .359 Zw + .180 Xw:Zb` | `Yb ~ .516 Xb + .516 Zb`  |
-| between | (no predictors)                | `Yb ~ .499 Xb + .499 Zb + .250 Xb:Zb` |
+| between | only `y` (no predictors)        | `Yb ~ .499 Xb + .499 Zb + .250 Xb:Zb` |
 
-- **Loadings:** .745 (within) and .913 (between).
-- **ICCs:** .40 for the indicators of X and Z. The ICC of y\* follows from the
-  model: .326 for the within and cross models, .445 for the between model.
+- **Loadings:** .745 (within) and .913 (between). The between-only indicators
+  of the between model also have loadings of .913.
+- **ICCs:** .40 for the indicators of X and Z in the within and cross models.
+  The ICC of y\* follows from the model: .326 for the within and cross models,
+  .445 for the between model.
 - **Interaction scaling:** the interaction is the effect of the product of the
   standardized factors. With a cross-level product, the within level variance
   of Y is pooled over the clusters (Var(Xw Zb) = 1).
@@ -50,11 +54,23 @@ here (see `sim.R`):
 
 ## Estimators
 
-- **MC-PLS:** `plssem::pls()` with 500 bootstrap samples for the SEs.
+- **MC-PLS:** `plssem::pls()` with delta-method SEs from 5 Monte-Carlo
+  Jacobians (`mc.delta.jacobian.k = 5`). The covariance matrix of the
+  auxiliary statistics is estimated in one of two ways, with the same seed, so
+  the point estimates are identical:
+  - **`MC-PLS-Boot`:** a cluster bootstrap with 500 draws.
+  - **`MC-PLS-Jack`:** a delete-1-cluster jackknife, i.e., k replicates.
+  - **Outcome:** `y` is specified as a single-indicator composite at each
+    level (`Yw <~ y`, `Yb <~ y`). The standardized loading of a
+    single-indicator factor (`=~`) is 1, so it would always end at the bound
+    of the root-finding algorithm.
 - **Bayes:** Mplus `ESTIMATOR = BAYES` with default priors. The factor variances
   are fixed to 1 at both levels, and the ANALYSIS settings come from Cox &
-  Kelcey's Mplus scripts (OSF): `BITERATIONS = 20000 (0)`, `VARIANCE = 0.01`
-  and `burnin = (10000)`.
+  Kelcey's Mplus scripts (OSF): a maximum of 20,000 iterations,
+  `VARIANCE = 0.01` and `burnin = (10000)`.
+  - **Minimum iterations:** `BITERATIONS = 20000 (5000)`, i.e., at least 5,000
+    iterations (Cox & Kelcey: `20000 (0)`). Otherwise the chains can stop early
+    with a small effective sample size.
   - **Non-convergence:** a fit that doesn't reach the PSR criterion within
     20,000 iterations returns no estimates and is recorded as failed.
   - **`VARIANCE = 0.01`:** the cross-level model needs it. Without it, the
@@ -66,7 +82,8 @@ here (see `sim.R`):
   rescaled to our metric:
   - **Loadings:** N(.577, .267) (within) and N(.577, .067) (between). Theirs are
     N(1, .8) and N(1, .2), i.e., the prior variance is the residual variance
-    of the indicators.
+    of the indicators. The between-only indicators of the between model get
+    N(.913, .167).
   - **Paths:** N(pop, 1), i.e., .447 for the main effects and .224 for the
     interaction.
   - **Between-level residual variance of y\*:** IG(3, 0.5), with mean .25 (the
@@ -75,7 +92,7 @@ here (see `sim.R`):
   the definitions of the true values (see `mplus_syntax()`). With a binary y
   (probit), Mplus fixes the within-level residual variance of y\* to 1.
 
-The `method` column is `MC-PLS`, `Bayes` or `Bayes-IN`. Level-2 parameters
+The `method` column is `MC-PLS-Boot`, `MC-PLS-Jack`, `Bayes` or `Bayes-IN`. Level-2 parameters
 have the suffix `.l2`. The ICCs (`icc.*`) are only estimated by MC-PLS.
 
 ## References

@@ -7,7 +7,7 @@ library(mvtnorm)
 library(tidyr)
 library(dplyr)
 library(modsem) # v.1.0.25
-library(plssem) # v.0.2.1
+library(plssem) # v.0.2.1 (>= 933b4a7, jackknife for two-level models)
 
 .root_info   <- set_project_root()
 setwd("mcpls-mlm-int")
@@ -50,10 +50,12 @@ n.workers <- 12
 #
 # - Population models (structure and parameter values): Cox & Kelcey (2025,
 #   Figure 1 and Table 1), i.e., two-level SEMs with a within-level (Xw:Zw),
-#   cross-level (Xw:Zb) or between-level (Xb:Zb) latent interaction. Unlike
-#   Cox & Kelcey, the latent outcome (Y, three indicators) is replaced by a
-#   single binary observed outcome (y). The standardized parameters are
-#   computed from their unstandardized values below.
+#   cross-level (Xw:Zb) or between-level (Xb:Zb) latent interaction. In the
+#   between model X and Z (and their indicators) are located solely at the
+#   between level (Cox & Kelcey, 2025, Eq. 6 and Figure 1c). Unlike Cox &
+#   Kelcey, the latent outcome (Y, three indicators) is replaced by a single
+#   binary observed outcome (y). The standardized parameters are computed
+#   from their unstandardized values below.
 # - Design (number of clusters k and cluster size n): Cox & Kelcey (2025,
 #   "Data generation"), n2 = 30, 60, 90 and n1 = 20, 50.
 # - Two-level decomposition: each indicator is the sum of an (independent)
@@ -64,13 +66,19 @@ n.workers <- 12
 #   binary conditions of Slupphaug, Mehmetoglu & Mittner (2026), which follow
 #   Rhemtulla et al. (2012). The indicators of X and Z are continuous.
 # - Estimators:
-#   - MC-PLS: 500 bootstrap samples for the standard errors, as in Slupphaug,
-#     Mehmetoglu & Mittner (2026).
+#   - MC-PLS: delta method standard errors with 5 Monte-Carlo Jacobians,
+#     where the covariance matrix of the auxiliary statistics is estimated
+#     with a cluster bootstrap (500 draws, as in Slupphaug, Mehmetoglu &
+#     Mittner, 2026; `MC-PLS-Boot`) or a delete-1 cluster jackknife
+#     (`MC-PLS-Jack`). The point estimates of the two are identical.
 #   - Bayes (Mplus): Mplus default (diffuse) priors, with the ANALYSIS
 #     settings of Cox & Kelcey's (2025) Mplus scripts (OSF):
-#     BITERATIONS = 20000 (0), i.e., a maximum of 20,000 iterations to reach
-#     the (default) PSR convergence criterion, VARIANCE = 0.01 and
-#     burnin = (10000). Fits which don't converge don't produce estimates.
+#     a maximum of 20,000 iterations to reach the (default) PSR convergence
+#     criterion, VARIANCE = 0.01 and burnin = (10000). Fits which don't
+#     converge don't produce estimates. Unlike Cox & Kelcey (BITERATIONS =
+#     20000 (0)), we use a minimum of 5,000 iterations (BITERATIONS =
+#     20000 (5000)), as the chains can otherwise stop early with a small
+#     effective sample size (in a test fit of the between model, ESS = 24).
 #     The factors are identified by fixing their variances to one (at both
 #     levels), as in Cox & Kelcey (2025).
 #     - VARIANCE = 0.01 is needed for the cross-level model: without it the
@@ -135,7 +143,8 @@ var_main <- 2 * CK$beta^2 + 2 * CK$beta^2 * CK$cov
 var_prod <- c(within = 1 + CK$cov^2, cross = 1, between = 1 + CK$cov^2)
 
 # Variances of Y at each level, by model. In the between model Y has no
-# predictors at the within level (Cox & Kelcey, 2025, Eq. 6).
+# predictors at the within level (Cox & Kelcey, 2025, Eq. 6), and X and Z are
+# located solely at the between level.
 var_w <- c(
   within  = var_main + CK$inter^2 * var_prod[["within"]] + CK$sigma2,
   cross   = var_main + CK$inter^2 * var_prod[["cross"]]  + CK$sigma2,
@@ -148,7 +157,9 @@ var_b <- c(
   between = var_main + CK$inter^2 * var_prod[["between"]] + CK$tau2
 )
 
-# Standardized loadings (the same for all indicators) and ICCs
+# Standardized loadings (the same for all indicators) and ICCs. The between
+# level loadings are the same for the between-only indicators of the between
+# model (Cox & Kelcey, 2025, Eq. 2).
 lambda.w <- CK$lambda / sqrt(CK$lambda^2 + CK$theta.w)
 lambda.b <- CK$lambda / sqrt(CK$lambda^2 + CK$theta.b)
 icc.ind  <- (CK$lambda^2 + CK$theta.b) / (2 * CK$lambda^2 + CK$theta.w + CK$theta.b)
@@ -167,35 +178,81 @@ round(icc.y, 3)
 std_w <- \(b, m) b / sqrt(var_w[[m]])
 std_b <- \(b, m) b / sqrt(var_b[[m]])
 
-# The population syntax (used for simulating the data with `plssem`), where
-# all parameters are standardized at each level. Mplus requires different
+# The population models (used for simulating the data with `plssem`), where
+# all parameters are standardized at each level. The values in braces are
+# filled in by `fill_syntax()`, see `std_values()`. Mplus requires different
 # names for the latent variables at each level, so we use `*w` (within) and
-# `*b` (between). In the cross-level model Zb is the moderator.
-population_syntax <- function(paths.l1, paths.l2) {
-  f <- \(x) sprintf("%.4f", x)
-  sprintf('
+# `*b` (between). Y has the single binary indicator y at both levels. In the
+# cross-level model Zb is the moderator. In the between model X and Z (and
+# their indicators) are located solely at the between level.
+population_models <- list(
+  within = '
     level: 1
-      Xw =~ %1$s * x1 + %1$s * x2 + %1$s * x3
-      Zw =~ %1$s * z1 + %1$s * z2 + %1$s * z3
+      Xw =~ {lambda.w} * x1 + {lambda.w} * x2 + {lambda.w} * x3
+      Zw =~ {lambda.w} * z1 + {lambda.w} * z2 + {lambda.w} * z3
       Yw =~ 1 * y
-      Xw ~~ %3$s * Zw
-      %4$s
+      Xw ~~ {cov} * Zw
+      Yw ~ {beta.w} * Xw + {beta.w} * Zw + {inter.w} * Xw:Zw
     level: 2
-      Xb =~ %2$s * x1 + %2$s * x2 + %2$s * x3
-      Zb =~ %2$s * z1 + %2$s * z2 + %2$s * z3
+      Xb =~ {lambda.b} * x1 + {lambda.b} * x2 + {lambda.b} * x3
+      Zb =~ {lambda.b} * z1 + {lambda.b} * z2 + {lambda.b} * z3
       Yb =~ 1 * y
-      Xb ~~ %3$s * Zb
-      %5$s
-  ', f(lambda.w), f(lambda.b), f(CK$cov), paths.l1, paths.l2)
+      Xb ~~ {cov} * Zb
+      Yb ~ {beta.b} * Xb + {beta.b} * Zb
+  ',
+
+  cross = '
+    level: 1
+      Xw =~ {lambda.w} * x1 + {lambda.w} * x2 + {lambda.w} * x3
+      Zw =~ {lambda.w} * z1 + {lambda.w} * z2 + {lambda.w} * z3
+      Yw =~ 1 * y
+      Xw ~~ {cov} * Zw
+      Yw ~ {beta.w} * Xw + {beta.w} * Zw + {inter.w} * Xw:Zb
+    level: 2
+      Xb =~ {lambda.b} * x1 + {lambda.b} * x2 + {lambda.b} * x3
+      Zb =~ {lambda.b} * z1 + {lambda.b} * z2 + {lambda.b} * z3
+      Yb =~ 1 * y
+      Xb ~~ {cov} * Zb
+      Yb ~ {beta.b} * Xb + {beta.b} * Zb
+  ',
+
+  between = '
+    level: 1
+      Yw =~ 1 * y
+    level: 2
+      Xb =~ {lambda.b} * x1 + {lambda.b} * x2 + {lambda.b} * x3
+      Zb =~ {lambda.b} * z1 + {lambda.b} * z2 + {lambda.b} * z3
+      Yb =~ 1 * y
+      Xb ~~ {cov} * Zb
+      Yb ~ {beta.b} * Xb + {beta.b} * Zb + {inter.b} * Xb:Zb
+  '
+)
+
+# Standardized parameter values of model `m`, for the placeholders of
+# `population_models`
+std_values <- function(m) {
+  c(
+    lambda.w = lambda.w,
+    lambda.b = lambda.b,
+    cov      = CK$cov,
+    beta.w   = std_w(CK$beta, m),
+    inter.w  = std_w(CK$inter, m),
+    beta.b   = std_b(CK$beta, m),
+    inter.b  = std_b(CK$inter, m)
+  )
 }
 
-path_syntax <- function(lhs, rhs, est) {
-  if (!length(rhs)) return("")
-  paste0(lhs, " ~ ", paste0(sprintf("%.4f * %s", est, rhs), collapse = " + "))
+fill_syntax <- function(syntax, values) {
+  for (nm in names(values))
+    syntax <- gsub(sprintf("{%s}", nm), sprintf("%.4f", values[[nm]]), syntax, fixed = TRUE)
+
+  stopifnot(!grepl("{", syntax, fixed = TRUE))
+  syntax
 }
 
 # Paths of each model (unstandardized values of Cox & Kelcey), see
-# Cox & Kelcey (2025, Eqs. 3, 5 and 6)
+# Cox & Kelcey (2025, Eqs. 3, 5 and 6), used for the Mplus syntax. These must
+# match the paths of `population_models` (checked in `models`).
 paths <- list(
   within = list(
     l1 = c(Xw = CK$beta, Zw = CK$beta, `Xw:Zw` = CK$inter),
@@ -219,8 +276,11 @@ paths <- list(
 # factor variances are fixed to one, the covariances of X and Z are already
 # correlations, and are taken from the unstandardized solution (a copy in
 # MODEL CONSTRAINT only triggers Mplus warnings about perfectly correlated
-# parameters).
-mplus_syntax <- function(l1, l2) {
+# parameters). In the between model (`between.only = TRUE`) there is no
+# measurement model at the within level, and the indicators of X and Z are
+# declared as between-level variables (see `models`), such that y is the only
+# variable at both levels.
+mplus_syntax <- function(l1, l2, between.only = FALSE) {
   ind <- c("x1", "x2", "x3", "z1", "z2", "z3")
   lv  <- c("X", "X", "X", "Z", "Z", "Z")
 
@@ -263,21 +323,15 @@ mplus_syntax <- function(l1, l2) {
     paste0(terms, collapse = " + ")
   }
 
-  mw <- measurement("w")
+  mw <- if (between.only) list(syntax = NULL, std = NULL, keys = NULL) else measurement("w")
   mb <- measurement("b")
 
   labels <- \(prefix, x) stats::setNames(sprintf("%s%d", prefix, seq_along(x)), names(x))
   lab1   <- labels("b", l1)
   lab2   <- labels("g", l2)
 
-  # In the between model y has no predictors at the within level. A fixed
-  # path keeps y at both levels (otherwise it is treated as a between level
-  # variable).
-  struct1 <- if (length(l1)) {
-    sprintf("y ~ %s", paste0(lab1, "*", names(l1), collapse = " + "))
-  } else {
-    "y ~ 0*Xw"
-  }
+  # In the between model y has no predictors at the within level
+  struct1 <- if (length(l1)) sprintf("y ~ %s", paste0(lab1, "*", names(l1), collapse = " + "))
 
   struct2 <- c(
     sprintf("y ~ %s", paste0(lab2, "*", names(l2), collapse = " + ")),
@@ -304,11 +358,14 @@ mplus_syntax <- function(l1, l2) {
   ), collapse = "\n")
 
   # True values in the Mplus metric (factor variances of one, and a within
-  # level residual variance of y* of one), for the priors of Bayes-IN
-  sy  <- sqrt(CK$sigma2)
+  # level residual variance of y* of one), for the priors of Bayes-IN. The
+  # between-only indicators of the between model have all their (unit)
+  # variance at the between level.
+  sy    <- sqrt(CK$sigma2)
+  var.b <- if (between.only) 1 else icc.ind
   pop <- c(
-    stats::setNames(rep(lambda.w * sqrt(1 - icc.ind), 6), paste0("lw", 1:6)),
-    stats::setNames(rep(lambda.b * sqrt(icc.ind), 6), paste0("lb", 1:6)),
+    if (!between.only) stats::setNames(rep(lambda.w * sqrt(1 - icc.ind), 6), paste0("lw", 1:6)),
+    stats::setNames(rep(lambda.b * sqrt(var.b), 6), paste0("lb", 1:6)),
     stats::setNames(l1 / sy, lab1),
     stats::setNames(l2 / sy, lab2)
   )
@@ -319,14 +376,16 @@ mplus_syntax <- function(l1, l2) {
   # priors, and the residual variances of Y IG(3, 2 * pop) priors (e.g.,
   # IG(3, .4) between). Here the indicators have a total variance of one
   # instead of three, so the loadings are .577 with residual variances of
-  # .267 (within) and .067 (between). The within level residual variance of
-  # y* is fixed (probit).
+  # .267 (within) and .067 (between). The between-only indicators of the
+  # between model (total variance 1.2 in Cox & Kelcey's metric) have loadings
+  # of .913 and residual variances of .167. The within level residual
+  # variance of y* is fixed (probit).
   theta.w.m <- (1 - icc.ind) * (1 - lambda.w^2)
-  theta.b.m <- icc.ind * (1 - lambda.b^2)
+  theta.b.m <- var.b * (1 - lambda.b^2)
   ty.m      <- CK$tau2 / CK$sigma2
 
   prior.var <- c(
-    stats::setNames(rep(theta.w.m, 6), paste0("lw", 1:6)),
+    if (!between.only) stats::setNames(rep(theta.w.m, 6), paste0("lw", 1:6)),
     stats::setNames(rep(theta.b.m, 6), paste0("lb", 1:6)),
     stats::setNames(rep(1, length(lab1) + length(lab2)), c(lab1, lab2))
   )
@@ -343,21 +402,34 @@ models <- lapply(stats::setNames(nm = names(paths)), FUN = \(m) {
   l1 <- paths[[m]]$l1
   l2 <- paths[[m]]$l2
 
-  syntax <- population_syntax(
-    paths.l1 = path_syntax("Yw", names(l1), std_w(l1, m)),
-    paths.l2 = path_syntax("Yb", names(l2), std_b(l2, m))
+  between.only <- m == "between"
+  ind.xz       <- c(paste0("x", 1:3), paste0("z", 1:3))
+
+  syntax <- fill_syntax(population_models[[m]], std_values(m))
+
+  # The paths of the population model and of the Mplus syntax must match
+  levels <- split_levels(modsemify(syntax))
+  stopifnot(
+    setequal(levels[[1L]]$rhs[levels[[1L]]$op == "~"], names(l1)),
+    setequal(levels[[2L]]$rhs[levels[[2L]]$op == "~"], names(l2))
   )
 
-  mplus <- mplus_syntax(l1, l2)
+  # In the estimation syntax of MC-PLS, y is a single-indicator composite
+  # (`<~`) at each level, as the (standardized) loading of a single-indicator
+  # factor is one, i.e., at the bound of the root-finding algorithm
+  syntax.est <- gsub("(Y[wb]) =~ y\\b", "\\1 <~ y", get_estimation_syntax(syntax))
+
+  mplus <- mplus_syntax(l1, l2, between.only = between.only)
 
   list(
-    syntax       = syntax,
-    syntax.est   = get_estimation_syntax(syntax),
-    syntax.mplus = mplus$syntax,
-    std.map      = mplus$std.map,
-    priors       = mplus$priors,
-    icc          = c(stats::setNames(rep(icc.ind, 6), c(paste0("x", 1:3), paste0("z", 1:3))),
-                     y = icc.y[[m]])
+    syntax        = syntax,
+    syntax.est    = syntax.est,
+    syntax.mplus  = mplus$syntax,
+    std.map       = mplus$std.map,
+    priors        = mplus$priors,
+    between.mplus = if (between.only) ind.xz, # Mplus BETWEEN variables
+    icc           = c(if (!between.only) stats::setNames(rep(icc.ind, 6), ind.xz),
+                      y = icc.y[[m]])
   )
 })
 
@@ -372,6 +444,7 @@ get_true_values <- function(syntax, icc = NULL) {
   std <- do.call(rbind, lapply(1:2, FUN = \(l) {
     pt <- levels[[l]]
     pt <- pt[pt$op %in% c("=~", "~", "~~") & !(pt$op == "=~" & pt$rhs == "y"), , drop = FALSE]
+    if (!NROW(pt)) return(NULL) # e.g., level 1 of the between model
 
     data.frame(
       par   = paste0(pt$lhs, pt$op, pt$rhs, if (l == 2L) ".l2" else ""),
@@ -545,8 +618,10 @@ est_mplus <- function(model, data, std.map, ...) {
   rownames(coef) <- c(paste0("standardized:", keys.std), par_keys(upar, "unstandardized"))
   colnames(coef) <- c("est", "se", "ci.lower", "ci.upper")
 
-  # Non-converged models don't produce estimates (i.e., `modsem_mplus()` fails)
-  attr(coef, "admissible") <- NROW(spar) == length(std.map) + 2L &&
+  # Non-converged models don't produce estimates (i.e., `modsem_mplus()` fails).
+  # There is one factor correlation per level with a measurement model.
+  n.cor <- 1L + any(startsWith(std.map, "Xw"))
+  attr(coef, "admissible") <- NROW(spar) == length(std.map) + n.cor &&
     all(is.finite(coef[seq_len(NROW(spar)), "est"]))
 
   coef
@@ -567,41 +642,56 @@ run_estimators <- function(methods,
                            seed) {
   methods <- match.arg(
     methods,
-    choices = c("MC-PLS", "Bayes", "Bayes-IN"),
+    choices = c("MC-PLS-Boot", "MC-PLS-Jack", "Bayes", "Bayes-IN"),
     several.ok = TRUE
   )
 
   extra <- list(k = k.i, icc.y = model$icc[["y"]])
 
+  # MC-PLS with the covariance matrix of the auxiliary statistics (V) from a
+  # cluster bootstrap (500 draws) or a delete-1 cluster jackknife (k
+  # replicates). Both use 5 Monte-Carlo Jacobians for the delta method. With
+  # the same seed, the point estimates are identical, and only the standard
+  # errors differ.
+  resample_args <- function(method) {
+    if (method == "MC-PLS-Boot") {
+      list(resample.method = "bootstrap", boot.R = 500)
+    } else {
+      list(resample.method = "jackknife")
+    }
+  }
+
   run_one <- function(method) {
     switch(
       method,
-      "MC-PLS" = get_output(
-        func          = est_pls,
-        data          = data_i,
-        cluster       = "cluster",
-        ordered       = ordered,
-        bootstrap     = TRUE,
-        boot.R        = 500,
-        model         = model$syntax.est,
-        true          = true,
-        extra         = extra,
-        method        = "MC-PLS",
-        boot.ncores   = 2,
-        boot.parallel = "multicore",
-        verbose       = FALSE,
-        id            = id,
-        n             = n.i,
-        skew          = skew,
-        ncat          = ncat,
-        model.id      = model.id,
-        seed          = seed
-      ),
+      "MC-PLS-Boot" = ,
+      "MC-PLS-Jack" = do.call(get_output, c(list(
+        func                = est_pls,
+        data                = data_i,
+        cluster             = "cluster",
+        ordered             = ordered,
+        resample            = TRUE,
+        mc.delta.jacobian.k = 5,
+        model               = model$syntax.est,
+        true                = true,
+        extra               = extra,
+        method              = method,
+        resample.ncores     = 2,
+        resample.parallel   = "multicore",
+        verbose             = FALSE,
+        id                  = id,
+        n                   = n.i,
+        skew                = skew,
+        ncat                = ncat,
+        model.id            = model.id,
+        seed                = seed
+      ), resample_args(method))),
 
       # Mplus BAYES with default priors (Cox & Kelcey's BAYES), and with
       # informative priors (Cox & Kelcey's BAYES-IN). The ANALYSIS settings of
       # Cox & Kelcey's scripts: a maximum of 20,000 iterations to reach the
-      # (default) PSR convergence criterion, VARIANCE = 0.01 and a burn-in.
+      # (default) PSR convergence criterion, VARIANCE = 0.01 and a burn-in,
+      # but with a minimum of 5,000 iterations.
       "Bayes" = ,
       "Bayes-IN" = get_output(
         func             = est_mplus,
@@ -609,6 +699,7 @@ run_estimators <- function(methods,
         cluster          = "cluster",
         model            = model$syntax.mplus,
         std.map          = model$std.map,
+        between          = model$between.mplus,
         priors           = if (method == "Bayes-IN") model$priors else NULL,
         true             = true,
         extra            = extra,
@@ -617,7 +708,7 @@ run_estimators <- function(methods,
         processors       = 2,
         categorical      = ordered,
         estimator        = "bayes",
-        analysis.options = list(BITERATIONS = "20000 (0)", VARIANCE = "0.01",
+        analysis.options = list(BITERATIONS = "20000 (5000)", VARIANCE = "0.01",
                                 burnin = "(10000)"),
         n                = n.i,
         id               = id,
@@ -755,7 +846,7 @@ run_batch <- function(i) {
     print_sep()
 
     results.ij <- run_estimators(
-      methods  = c("MC-PLS", "Bayes", "Bayes-IN"),
+      methods  = c("MC-PLS-Boot", "MC-PLS-Jack", "Bayes", "Bayes-IN"),
       data_i   = data_i,
       ordered  = ordered,
       model    = model,
