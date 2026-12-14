@@ -64,10 +64,19 @@ here (see `sim.R`):
     level (`Yw <~ y`, `Yb <~ y`). The standardized loading of a
     single-indicator factor (`=~`) is 1, so it would always end at the bound
     of the root-finding algorithm.
-- **Bayes:** Mplus `ESTIMATOR = BAYES` with default priors. The factor variances
-  are fixed to 1 at both levels, and the ANALYSIS settings come from Cox &
-  Kelcey's Mplus scripts (OSF): a maximum of 20,000 iterations,
-  `VARIANCE = 0.01` and `burnin = (10000)`.
+- **Bayes:** Mplus `ESTIMATOR = BAYES` with default priors. The ANALYSIS
+  settings come from Cox & Kelcey's Mplus scripts (OSF): a maximum of 20,000
+  iterations, `VARIANCE = 0.01` and `burnin = (10000)`.
+  - **Identification (v2):** the first loading of each factor is fixed to 1
+    (marker variable), with free factor variances at both levels. In v1 (as
+    in Cox & Kelcey) the factor variances were fixed to 1. Then the sign of
+    the between-level moderator (Zb) of the cross-level model isn't
+    identified: the chains often ended in mirrored modes (non-convergence),
+    and 14% of the converged fits had the mirrored solution. In a pilot (30
+    cross-level data sets), the marker identification increased convergence
+    from 10/30 to 21/30, without sign flips. More iterations (50,000) didn't
+    help, and sign-anchoring priors on the loadings (with the variances fixed
+    to 1) helped less (16–17/30).
   - **Minimum iterations:** `BITERATIONS = 20000 (5000)`, i.e., at least 5,000
     iterations (Cox & Kelcey: `20000 (0)`). Otherwise the chains can stop early
     with a small effective sample size.
@@ -78,19 +87,25 @@ here (see `sim.R`):
   - **`burnin`:** it didn't change the chains in our tests.
   - **Not copied:** their between-level `x21 x22 x23 on x21@0;`, which didn't
     change the chains either.
-- **Bayes-IN:** as Bayes, but with the priors of Cox & Kelcey's BAYES-IN script,
-  rescaled to our metric:
-  - **Loadings:** N(.577, .267) (within) and N(.577, .067) (between). Theirs are
-    N(1, .8) and N(1, .2), i.e., the prior variance is the residual variance
-    of the indicators. The between-only indicators of the between model get
-    N(.913, .167).
-  - **Paths:** N(pop, 1), i.e., .447 for the main effects and .224 for the
-    interaction.
+- **Bayes-IN:** as Bayes (also with marker identification), but with the
+  priors of Cox & Kelcey's BAYES-IN script:
+  - **Loadings:** N(1, .8) (within) and N(1, .2) (between) for the non-marker
+    loadings, as in their script (the prior variance is the residual variance
+    of the indicators in their metric). With their population values (loadings
+    and factor variances of 1) the marker identification coincides with
+    theirs, and relative loadings don't depend on the scale of the indicators.
+  - **Paths:** N(pop, 1), with pop in our (marker) metric: .775 for the main
+    effects and .671 for the interaction (within and cross-level models), and
+    .490 and .268 (between-level model).
   - **Between-level residual variance of y\*:** IG(3, 0.5), with mean .25 (the
     true value), as in their IG(3, 2 * pop).
 - **Standardized Mplus estimates:** computed in MODEL CONSTRAINT (`:=`), using
   the definitions of the true values (see `mplus_syntax()`). With a binary y
   (probit), Mplus fixes the within-level residual variance of y\* to 1.
+
+Result files of v1 (variances fixed to 1) and v2 (marker identification) are
+distinguished by their `run.id` (`results-v1-*` and `results-v2-*`, with
+different seeds); `analyze.R` reads one version (`version`).
 
 The `method` column is `MC-PLS-Boot`, `MC-PLS-Jack`, `Bayes` or `Bayes-IN`. Level-2 parameters
 have the suffix `.l2`. The ICCs (`icc.*`) are only estimated by MC-PLS.

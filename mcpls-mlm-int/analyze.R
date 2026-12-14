@@ -9,10 +9,19 @@ library(scales)
 
 testfiles <- FALSE
 rdir <- "mcpls-mlm-int/results/"
-time.run.id <- "v1-rebekka" # computation times are only compared within one machine
+# Version of the simulation (see `LOCAL_SEEDS` in `sim.R`): v1 = Mplus with the
+# factor variances fixed to one, v2 = Mplus with marker identification. Falls
+# back to v1 (with a warning) until there are v2 results.
+version <- "v2"
 files <- dir(rdir)
 files <- files[endsWith(files, ".csv")]
 if (!testfiles) files <- files[!grepl("test", files) & !grepl("extra", files)]
+if (!any(startsWith(files, paste0("results-", version, "-")))) {
+  warning("No ", version, " results yet, using v1!")
+  version <- "v1"
+}
+files <- files[startsWith(files, paste0("results-", version, "-"))]
+time.run.id <- paste0(version, "-rebekka") # computation times are only compared within one machine
 
 paths <- paste0(rdir, files)
 ids   <- stats::setNames(paste(

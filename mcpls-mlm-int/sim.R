@@ -79,8 +79,10 @@ n.workers <- 12
 #     20000 (0)), we use a minimum of 5,000 iterations (BITERATIONS =
 #     20000 (5000)), as the chains can otherwise stop early with a small
 #     effective sample size (in a test fit of the between model, ESS = 24).
-#     The factors are identified by fixing their variances to one (at both
-#     levels), as in Cox & Kelcey (2025).
+#     Unlike Cox & Kelcey (2025), who fixed the factor variances to one, the
+#     factors are identified by fixing their first loading to one (marker
+#     variable), which identifies the sign of the between-level moderator of
+#     the cross-level model (see `mplus_syntax()`).
 #     - VARIANCE = 0.01 is needed for the cross-level model: without it the
 #       chains didn't converge in 20,000 iterations even with k = 300 (with
 #       it, after about 5,600). burnin = (10000) didn't change the chains.
@@ -89,8 +91,9 @@ n.workers <- 12
 #       indicators), which didn't change the chains either.
 #   - Bayes-IN (Mplus): as Bayes, but with the informative priors of Cox &
 #     Kelcey's BAYES-IN script, rescaled to our metric (see `mplus_syntax()`):
-#     N(pop, theta) for the loadings, where theta is the residual variance of
-#     the indicators at that level, N(pop, 1) for the paths, and IG(3, 2 * pop)
+#     N(1, theta) for the (non-marker) loadings, where theta is the residual
+#     variance of the indicators at that level in Cox & Kelcey's metric (.8 and
+#     .2), N(pop, 1) for the paths, and IG(3, 2 * pop)
 #     (i.e., a mean equal to the true value) for the between level residual
 #     variance of y.
 #   - The standardized Mplus estimates are computed in MODEL CONSTRAINT (`:=`),
@@ -272,56 +275,80 @@ paths <- list(
 # in MODEL CONSTRAINT (`:=`), with the same definitions as the true values.
 # For a binary y (probit), Mplus fixes the within level residual variance of
 # y* to one. `std.map` maps the `:=` parameters to the parameter names of
-# `plssem` (see `par_keys()`). Mplus names are at most 8 characters. As the
-# factor variances are fixed to one, the covariances of X and Z are already
-# correlations, and are taken from the unstandardized solution (a copy in
-# MODEL CONSTRAINT only triggers Mplus warnings about perfectly correlated
-# parameters). In the between model (`between.only = TRUE`) there is no
-# measurement model at the within level, and the indicators of X and Z are
-# declared as between-level variables (see `models`), such that y is the only
-# variable at both levels.
+# `plssem` (see `par_keys()`). Mplus names are at most 8 characters.
+#
+# The factors are identified by fixing the first loading to one (marker
+# variable), with free factor variances at both levels. With the factor
+# variances fixed to one (as in Cox & Kelcey, 2025), the sign of the
+# between-level moderator in the cross-level model isn't identified, and the
+# chains often ended in mirrored modes (non-convergence), or converged to the
+# mirrored solution (14% of the converged fits). Marker identification
+# removes this (pilot: 21/30 instead of 10/30 converged, no sign flips). The
+# factor correlations are therefore also computed in MODEL CONSTRAINT.
+#
+# In the between model (`between.only = TRUE`) there is no measurement model
+# at the within level, and the indicators of X and Z are declared as
+# between-level variables (see `models`), such that y is the only variable at
+# both levels.
 mplus_syntax <- function(l1, l2, between.only = FALSE) {
   ind <- c("x1", "x2", "x3", "z1", "z2", "z3")
-  lv  <- c("X", "X", "X", "Z", "Z", "Z")
+  sdv <- c(Xw = "vxw", Zw = "vzw", Xb = "vxb", Zb = "vzb") # factor variances
 
   measurement <- function(lev) {
-    lab <- paste0("l", lev, 1:6) # loadings
-    res <- paste0("t", lev, 1:6) # residual variances
-    lvs <- paste0(lv, lev)
+    X  <- paste0("X", lev)
+    Z  <- paste0("Z", lev)
+    vx <- sdv[[X]]
+    vz <- sdv[[Z]]
+    l  <- c("1", paste0("l", lev, 2:3), "1", paste0("l", lev, 5:6)) # loadings
+    t  <- paste0("t", lev, 1:6)                                       # residual variances
+    v  <- rep(c(vx, vz), each = 3L)
+
     out <- c(
-      sprintf("%1$s =~ NA*%2$s + %3$s", unique(lvs), ind[c(1, 4)],
-              tapply(paste0(lab, "*", ind), lvs, paste0, collapse = " + ")[unique(lvs)]),
-      paste0(ind, " ~~ ", res, "*", ind),
-      paste0(unique(lvs), " ~~ 1*", unique(lvs)),
-      sprintf("X%1$s ~~ c%1$s*Z%1$s", lev)
+      sprintf("%s =~ 1*x1 + %s*x2 + %s*x3", X, l[2L], l[3L]),
+      sprintf("%s =~ 1*z1 + %s*z2 + %s*z3", Z, l[5L], l[6L]),
+      paste0(ind, " ~~ ", t, "*", ind),
+      sprintf("%1$s ~~ %2$s*%1$s", X, vx),
+      sprintf("%1$s ~~ %2$s*%1$s", Z, vz),
+      sprintf("%s ~~ c%s*%s", X, lev, Z)
     )
 
-    std  <- sprintf("sl%1$s%2$d := l%1$s%2$d / sqrt(l%1$s%2$d^2 + t%1$s%2$d)", lev, 1:6)
-    keys <- paste0(lvs, "=~", ind)
+    std <- c(
+      sprintf("sl%s%d := %s*sqrt(%s) / sqrt(%s^2*%s + %s)", lev, 1:6, l, v, l, v, t),
+      sprintf("r%1$s := c%1$s / sqrt(%2$s*%3$s)", lev, vx, vz)
+    )
 
+    keys <- c(paste0(rep(c(X, Z), each = 3L), "=~", ind), paste0(X, "~~", Z))
     if (lev == "b") keys <- paste0(keys, ".l2")
-    names(keys) <- sprintf("sl%s%d", lev, 1:6)
+    names(keys) <- c(sprintf("sl%s%d", lev, 1:6), paste0("r", lev))
 
     list(syntax = out, std = std, keys = keys)
   }
 
-  # Explained variance of y (Mplus metric), given the labels of the paths
+  # Explained variance of y (Mplus metric), given the labels of the paths.
+  # Var(X Z) = Var(X) Var(Z) + Cov(X, Z)^2 for a within or between level
+  # product, and Var(Xw) Var(Zb) for a cross-level product.
   explained <- function(lab, lev) {
     main <- lab[c(paste0("X", lev), paste0("Z", lev))]
     prod <- lab[setdiff(names(lab), names(main))]
+    vx   <- sdv[[paste0("X", lev)]]
+    vz   <- sdv[[paste0("Z", lev)]]
 
     terms <- c(
-      sprintf("%s^2", main),
+      sprintf("%s^2*%s", main[[1L]], vx),
+      sprintf("%s^2*%s", main[[2L]], vz),
       sprintf("2*%s*%s*c%s", main[[1L]], main[[2L]], lev)
     )
 
     if (length(prod)) {
-      vprod <- if (names(prod) == "Xw:Zb") "1" else sprintf("(1 + c%s^2)", lev)
+      vprod <- if (names(prod) == "Xw:Zb") "vxw*vzb" else sprintf("(%s*%s + c%s^2)", vx, vz, lev)
       terms <- c(terms, sprintf("%s^2*%s", prod, vprod))
     }
 
     paste0(terms, collapse = " + ")
   }
+
+  # Standard deviation of a predictor (or product) in the Mplus metric
+  sd_term <- \(nm) sprintf("sqrt(%s)", paste(sdv[strsplit(nm, ":")[[1L]]], collapse = "*"))
 
   mw <- if (between.only) list(syntax = NULL, std = NULL, keys = NULL) else measurement("w")
   mb <- measurement("b")
@@ -338,17 +365,17 @@ mplus_syntax <- function(l1, l2, between.only = FALSE) {
     "y ~~ ty*y"
   )
 
-  std <- c(mw$std, mb$std)
+  std  <- c(mw$std, mb$std)
   keys <- c(mw$keys, mb$keys)
 
   if (length(l1)) {
     std <- c(std, sprintf("VW := %s + 1", explained(lab1, "w")),
-             sprintf("s%1$s := %1$s / sqrt(VW)", lab1))
+             sprintf("s%s := %s*%s / sqrt(VW)", lab1, lab1, vapply(names(l1), sd_term, "")))
     keys <- c(keys, stats::setNames(paste0("Yw~", names(l1)), paste0("s", lab1)))
   }
 
   std <- c(std, sprintf("VB := %s + ty", explained(lab2, "b")),
-           sprintf("s%1$s := %1$s / sqrt(VB)", lab2))
+           sprintf("s%s := %s*%s / sqrt(VB)", lab2, lab2, vapply(names(l2), sd_term, "")))
   keys <- c(keys, stats::setNames(paste0("Yb~", names(l2), ".l2"), paste0("s", lab2)))
 
   syntax <- paste0(c(
@@ -357,36 +384,42 @@ mplus_syntax <- function(l1, l2, between.only = FALSE) {
     "", std
   ), collapse = "\n")
 
-  # True values in the Mplus metric (factor variances of one, and a within
+  # True values in the Mplus metric (marker identification, and a within
   # level residual variance of y* of one), for the priors of Bayes-IN. The
+  # loadings are one, and the factor variances are the squared loadings of
+  # the indicators (with a total variance of one) at that level. The
   # between-only indicators of the between model have all their (unit)
   # variance at the between level.
   sy    <- sqrt(CK$sigma2)
   var.b <- if (between.only) 1 else icc.ind
+  fvar  <- c(Xw = lambda.w^2 * (1 - icc.ind), Zw = lambda.w^2 * (1 - icc.ind),
+             Xb = lambda.b^2 * var.b, Zb = lambda.b^2 * var.b)
+  sd_pop <- \(nm) sqrt(prod(fvar[strsplit(nm, ":")[[1L]]]))
+  free.w <- paste0("lw", c(2, 3, 5, 6))
+  free.b <- paste0("lb", c(2, 3, 5, 6))
+
   pop <- c(
-    if (!between.only) stats::setNames(rep(lambda.w * sqrt(1 - icc.ind), 6), paste0("lw", 1:6)),
-    stats::setNames(rep(lambda.b * sqrt(var.b), 6), paste0("lb", 1:6)),
-    stats::setNames(l1 / sy, lab1),
-    stats::setNames(l2 / sy, lab2)
+    if (!between.only) stats::setNames(rep(1, 4), free.w),
+    stats::setNames(rep(1, 4), free.b),
+    stats::setNames(l1 / sy / vapply(names(l1), sd_pop, 0), lab1),
+    stats::setNames(l2 / sy / vapply(names(l2), sd_pop, 0), lab2)
   )
 
   # Priors of Cox & Kelcey's BAYES-IN script, where the loadings (1) have
   # N(1, .8) (within) and N(1, .2) (between) priors, i.e., with the residual
   # variances of the indicators as prior variances, the paths N(pop, 1)
   # priors, and the residual variances of Y IG(3, 2 * pop) priors (e.g.,
-  # IG(3, .4) between). Here the indicators have a total variance of one
-  # instead of three, so the loadings are .577 with residual variances of
-  # .267 (within) and .067 (between). The between-only indicators of the
-  # between model (total variance 1.2 in Cox & Kelcey's metric) have loadings
-  # of .913 and residual variances of .167. The within level residual
-  # variance of y* is fixed (probit).
-  theta.w.m <- (1 - icc.ind) * (1 - lambda.w^2)
-  theta.b.m <- var.b * (1 - lambda.b^2)
-  ty.m      <- CK$tau2 / CK$sigma2
+  # IG(3, .4) between). With their population values (loadings and factor
+  # variances of one), the marker identification and their identification
+  # coincide, and the (relative) loadings don't depend on the scale of the
+  # indicators, so their loading priors are used as is. The paths are
+  # rescaled to our metric. The within level residual variance of y* is
+  # fixed (probit).
+  ty.m <- CK$tau2 / CK$sigma2
 
   prior.var <- c(
-    if (!between.only) stats::setNames(rep(theta.w.m, 6), paste0("lw", 1:6)),
-    stats::setNames(rep(theta.b.m, 6), paste0("lb", 1:6)),
+    if (!between.only) stats::setNames(rep(CK$theta.w, 4), free.w),
+    stats::setNames(rep(CK$theta.b, 4), free.b),
     stats::setNames(rep(1, length(lab1) + length(lab2)), c(lab1, lab2))
   )
 
@@ -596,11 +629,6 @@ est_mplus <- function(model, data, std.map, ...) {
   upar$lhs[upar$lhs == "y" & upar$level %in% 1] <- "Yw"
   upar$lhs[upar$lhs == "y" & upar$level %in% 2] <- "Yb"
 
-  # The covariances of the factors (with unit variances) are correlations
-  isCor <- upar$op == "~~" & upar$lhs != upar$rhs & upar$lhs %in% c("Xw", "Xb") &
-    upar$rhs %in% c("Zw", "Zb")
-  spar <- rbind(spar, upar[isCor, , drop = FALSE])
-
   # The confidence intervals are the 95% (posterior) credible intervals
   coef <- rbind(
     cbind(spar$est, spar$std.error, spar$ci.lower, spar$ci.upper),
@@ -613,15 +641,12 @@ est_mplus <- function(model, data, std.map, ...) {
   coef[coef %in% 999] <- NA
   coef[is.na(coef[, 1L]) | is.na(coef[, 2L]), 3:4] <- NA
 
-  keys.std <- ifelse(spar$op == ":=", std.map[match(tolower(spar$lhs), tolower(names(std.map)))],
-                     substring(par_keys(spar, ""), 2L))
+  keys.std <- std.map[match(tolower(spar$lhs), tolower(names(std.map)))]
   rownames(coef) <- c(paste0("standardized:", keys.std), par_keys(upar, "unstandardized"))
   colnames(coef) <- c("est", "se", "ci.lower", "ci.upper")
 
-  # Non-converged models don't produce estimates (i.e., `modsem_mplus()` fails).
-  # There is one factor correlation per level with a measurement model.
-  n.cor <- 1L + any(startsWith(std.map, "Xw"))
-  attr(coef, "admissible") <- NROW(spar) == length(std.map) + n.cor &&
+  # Non-converged models don't produce estimates (i.e., `modsem_mplus()` fails)
+  attr(coef, "admissible") <- NROW(spar) == length(std.map) &&
     all(is.finite(coef[seq_len(NROW(spar)), "est"]))
 
   coef
@@ -752,11 +777,17 @@ total         <- R * K
 # different computers running parallel simulations. They of course
 # need different seeds, to generate unique results.
 
+# v1: Mplus with the factor variances fixed to one (Cox & Kelcey, 2025).
+# v2: Mplus with marker identification (see `mplus_syntax()`).
 LOCAL_SEEDS <- c(
   "v1-test"    = 5972684,
   "v1-tuf"     = 672402,
   "v1-promax"  = 4389613,
-  "v1-rebekka" = 3073548
+  "v1-rebekka" = 3073548,
+  "v2-test"    = 8813502,
+  "v2-tuf"     = 2290417,
+  "v2-promax"  = 6648203,
+  "v2-rebekka" = 1957760
 )
 
 if (is.null(run.id)) {
