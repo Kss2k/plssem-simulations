@@ -64,7 +64,8 @@ here (see `sim.R`):
     level (`Yw <~ y`, `Yb <~ y`). The standardized loading of a
     single-indicator factor (`=~`) is 1, so it would always end at the bound
     of the root-finding algorithm.
-- **Bayes:** Mplus `ESTIMATOR = BAYES` with default priors. The ANALYSIS
+- **Bayes:** Mplus `ESTIMATOR = BAYES` with default priors (v3: except for the
+  loadings, see below). The ANALYSIS
   settings come from Cox & Kelcey's Mplus scripts (OSF): a maximum of 20,000
   iterations, `VARIANCE = 0.01` and `burnin = (10000)`.
   - **Identification (v2):** the first loading of each factor is fixed to 1
@@ -77,6 +78,18 @@ here (see `sim.R`):
     from 10/30 to 21/30, without sign flips. More iterations (50,000) didn't
     help, and sign-anchoring priors on the loadings (with the variances fixed
     to 1) helped less (16–17/30).
+  - **Loading priors (v3):** weakly informative N(1, 1) priors on the
+    non-marker loadings (both levels), and default priors otherwise. With the
+    marker identification alone (v2), 18% of the cross-level fits didn't
+    converge, and 1.6% of the converged fits ended in a degenerate mode with
+    a reversed sign of Zb (its variance close to zero, and loadings of about
+    −2.6 for z2 and z3). In a pilot with 108 cross-level data sets of v2 (42
+    reversed, 42 non-converged, 24 normal), the priors gave 100/108 converged
+    fits without reversed signs, against 66/108 (42 reversed) without them.
+    An IG(2, .5) prior on the between-level factor variances helped less
+    (72/108, 6 reversed), positivity constraints on the loadings of Zb
+    similarly (98/108, but 10 crashed runs), and effects coding isn't
+    available with `ESTIMATOR = BAYES`.
   - **Minimum iterations:** `BITERATIONS = 20000 (5000)`, i.e., at least 5,000
     iterations (Cox & Kelcey: `20000 (0)`). Otherwise the chains can stop early
     with a small effective sample size.
@@ -103,9 +116,10 @@ here (see `sim.R`):
   the definitions of the true values (see `mplus_syntax()`). With a binary y
   (probit), Mplus fixes the within-level residual variance of y\* to 1.
 
-Result files of v1 (variances fixed to 1) and v2 (marker identification) are
-distinguished by their `run.id` (`results-v1-*` and `results-v2-*`, with
-different seeds); `analyze.R` reads one version (`version`).
+Result files of v1 (variances fixed to 1), v2 (marker identification) and v3
+(v2 with N(1, 1) loading priors for Bayes) are distinguished by their `run.id`
+(`results-v1-*`, `results-v2-*` and `results-v3-*`, with different seeds);
+`analyze.R` reads one version (`version`).
 
 The `method` column is `MC-PLS-Boot`, `MC-PLS-Jack`, `Bayes` or `Bayes-IN`. Level-2 parameters
 have the suffix `.l2`. The ICCs (`icc.*`) are only estimated by MC-PLS.

@@ -71,7 +71,8 @@ n.workers <- 12
 #     with a cluster bootstrap (500 draws, as in Slupphaug, Mehmetoglu &
 #     Mittner, 2026; `MC-PLS-Boot`) or a delete-1 cluster jackknife
 #     (`MC-PLS-Jack`). The point estimates of the two are identical.
-#   - Bayes (Mplus): Mplus default (diffuse) priors, with the ANALYSIS
+#   - Bayes (Mplus): Mplus default (diffuse) priors (v3: except for the
+#     loadings, see below), with the ANALYSIS
 #     settings of Cox & Kelcey's (2025) Mplus scripts (OSF):
 #     a maximum of 20,000 iterations to reach the (default) PSR convergence
 #     criterion, VARIANCE = 0.01 and burnin = (10000). Fits which don't
@@ -83,6 +84,17 @@ n.workers <- 12
 #     factors are identified by fixing their first loading to one (marker
 #     variable), which identifies the sign of the between-level moderator of
 #     the cross-level model (see `mplus_syntax()`).
+#   - v3: Bayes has weakly informative N(1, 1) priors on the (non-marker)
+#     loadings, otherwise default priors. With the marker identification
+#     alone, the chains of the cross-level model could still settle in a
+#     degenerate mode with a reversed sign of Zb (the variance of Zb close to
+#     zero, and loadings of about -2.6 for z2 and z3). Pilot (108 cross-level
+#     data sets of v2: 42 such reversed fits, 42 non-converged, 24 normal):
+#     100/108 converged without reversed signs, against 66/108 (42 reversed)
+#     without the priors. An IG(2, .5) prior on the between-level factor
+#     variances helped less (72/108, 6 reversed), positivity constraints on
+#     the loadings of Zb similarly (98/108), but with 10 crashed runs, and
+#     effects coding isn't available with ESTIMATOR = BAYES.
 #     - VARIANCE = 0.01 is needed for the cross-level model: without it the
 #       chains didn't converge in 20,000 iterations even with k = 300 (with
 #       it, after about 5,600). burnin = (10000) didn't change the chains.
@@ -428,7 +440,14 @@ mplus_syntax <- function(l1, l2, between.only = FALSE) {
     list(ty = sprintf("IG(3, %.4f)", 2 * ty.m)) # mean = .25 (the true value)
   )
 
-  list(syntax = syntax, std.map = keys, priors = priors, pop.mplus = pop)
+  # Bayes (v3): weakly informative N(1, 1) priors on the non-marker loadings,
+  # which anchor the sign of the factors (see the header), and default
+  # priors otherwise
+  priors.bayes <- as.list(rep("N(1, 1)", length(c(if (!between.only) free.w, free.b)))) |>
+    stats::setNames(c(if (!between.only) free.w, free.b))
+
+  list(syntax = syntax, std.map = keys, priors = priors, priors.bayes = priors.bayes,
+       pop.mplus = pop)
 }
 
 models <- lapply(stats::setNames(nm = names(paths)), FUN = \(m) {
@@ -460,6 +479,7 @@ models <- lapply(stats::setNames(nm = names(paths)), FUN = \(m) {
     syntax.mplus  = mplus$syntax,
     std.map       = mplus$std.map,
     priors        = mplus$priors,
+    priors.bayes  = mplus$priors.bayes,
     between.mplus = if (between.only) ind.xz, # Mplus BETWEEN variables
     icc           = c(if (!between.only) stats::setNames(rep(icc.ind, 6), ind.xz),
                       y = icc.y[[m]])
@@ -712,8 +732,9 @@ run_estimators <- function(methods,
         seed                = seed
       ), resample_args(method))),
 
-      # Mplus BAYES with default priors (Cox & Kelcey's BAYES), and with
-      # informative priors (Cox & Kelcey's BAYES-IN). The ANALYSIS settings of
+      # Mplus BAYES with default priors, except for N(1, 1) priors on the
+      # loadings (Cox & Kelcey's BAYES), and with informative priors (Cox &
+      # Kelcey's BAYES-IN). The ANALYSIS settings of
       # Cox & Kelcey's scripts: a maximum of 20,000 iterations to reach the
       # (default) PSR convergence criterion, VARIANCE = 0.01 and a burn-in,
       # but with a minimum of 5,000 iterations.
@@ -725,7 +746,7 @@ run_estimators <- function(methods,
         model            = model$syntax.mplus,
         std.map          = model$std.map,
         between          = model$between.mplus,
-        priors           = if (method == "Bayes-IN") model$priors else NULL,
+        priors           = if (method == "Bayes-IN") model$priors else model$priors.bayes,
         true             = true,
         extra            = extra,
         cleanup          = TRUE,
@@ -779,6 +800,7 @@ total         <- R * K
 
 # v1: Mplus with the factor variances fixed to one (Cox & Kelcey, 2025).
 # v2: Mplus with marker identification (see `mplus_syntax()`).
+# v3: as v2, but with N(1, 1) priors on the loadings for Bayes.
 LOCAL_SEEDS <- c(
   "v1-test"    = 5972684,
   "v1-tuf"     = 672402,
@@ -787,7 +809,11 @@ LOCAL_SEEDS <- c(
   "v2-test"    = 8813502,
   "v2-tuf"     = 2290417,
   "v2-promax"  = 6648203,
-  "v2-rebekka" = 1957760
+  "v2-rebekka" = 1957760,
+  "v3-test"    = 4415093,
+  "v3-tuf"     = 7730281,
+  "v3-promax"  = 3361847,
+  "v3-rebekka" = 9182634
 )
 
 if (is.null(run.id)) {

@@ -10,15 +10,16 @@ library(scales)
 testfiles <- FALSE
 rdir <- "mcpls-mlm-int/results/"
 # Version of the simulation (see `LOCAL_SEEDS` in `sim.R`): v1 = Mplus with the
-# factor variances fixed to one, v2 = Mplus with marker identification. Falls
-# back to v1 (with a warning) until there are v2 results.
-version <- "v2"
+# factor variances fixed to one, v2 = Mplus with marker identification, v3 =
+# v2 with N(1, 1) priors on the loadings for Bayes. Falls back to v2 (with a
+# warning) until there are v3 results.
+version <- "v3"
 files <- dir(rdir)
 files <- files[endsWith(files, ".csv")]
 if (!testfiles) files <- files[!grepl("test", files) & !grepl("extra", files)]
 if (!any(startsWith(files, paste0("results-", version, "-")))) {
-  warning("No ", version, " results yet, using v1!")
-  version <- "v1"
+  warning("No ", version, " results yet, using v2!")
+  version <- "v2"
 }
 files <- files[startsWith(files, paste0("results-", version, "-"))]
 time.run.id <- paste0(version, "-rebekka") # computation times are only compared within one machine
@@ -52,9 +53,10 @@ models_ordered  <- c("within", "cross", "between")
 skew_levels     <- c("Symmetric", "Moderate", "Extreme", "Alt.Mod", "Alt.Ext")
 skew_labels     <- c("Symmetric", "Moderate", "Extreme", "Alt. Moderate", "Alt. Extreme")
 
-# Minimum number of admissible replications (out of R = 200) in a cell for
-# reporting the SE/SD ratio and the coverage
-MIN_REPS <- 100
+# Minimum number of admissible replications in a cell for reporting the SE/SD
+# ratio and the coverage: half of the replications per cell (100 out of
+# R = 200 when the simulation is complete)
+MIN_REPS <- NULL # set after reading the results
 
 # Only the standardized estimates have true values. The ICCs (`icc.*`) are only
 # estimated by MC-PLS (they are always NA for the Mplus estimators)
@@ -66,6 +68,9 @@ df <- do.call(rbind, lapply(paths, read)) |>
     model  = factor(models_ordered[model.id], levels = models_ordered),
     skew   = factor(skew, levels = skew_levels, labels = skew_labels)
   )
+
+R_CELL   <- max(count(distinct(df, id, method, model, skew, n, k), method, model, skew, n, k)$n)
+MIN_REPS <- R_CELL / 2
 
 # As in Slupphaug et al. (2026), we distinguish between poor point estimates
 # and poor standard errors (separately for each estimator):
@@ -269,8 +274,8 @@ plot_se_sd_ratio_paper <- function(param, mod) {
 }
 
 plot_coverage_paper <- function(param, mod) {
-  # Monte Carlo error of the coverage of a 95% interval, with R = 200 replications
-  mc.se <- sqrt(0.95 * 0.05 / 200)
+  # Monte Carlo error of the coverage of a 95% interval, with R_CELL replications
+  mc.se <- sqrt(0.95 * 0.05 / R_CELL)
 
   summarize_paper(param, mod) |>
     droplevels() |>
