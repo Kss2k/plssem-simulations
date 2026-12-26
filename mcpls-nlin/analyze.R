@@ -8,17 +8,22 @@ library(patchwork)
 library(scales)
 
 testfiles <- FALSE
+run.version <- "v2" # only read results from this run (e.g., "v1" or "v2")
+timing.run  <- paste0(run.version, "-tuf") # compare computation times on one machine
+
 rdir <- "mcpls-nlin/results/"
 files <- dir(rdir)
 files <- files[endsWith(files, ".csv")]
+files <- files[startsWith(files, paste0("results-", run.version, "-"))]
 if (!testfiles) files <- files[!grepl("test", files) & !grepl("extra", files)]
 
+# File names are `results-<run.id>-<batch>-<timestamp>.csv`, where the run.id
+# is `<version>-<machine>`
 paths <- paste0(rdir, files)
-ids   <- stats::setNames(paste(
-  stringr::str_extract(files, "v1-tuf|v1-vivo|v1-extra"),
-  stringr::str_extract(files, "(v1-tuf|v1-vivo|v1-extra-n300-ncat2)\\-+([0-9]+)", group = 2),
-  sep = "-"
-), nm = files)
+ids   <- stats::setNames(
+  stringr::str_replace(files, "^results-([^-]+-[^-]+)-([0-9]+)-.*$", "\\1-\\2"),
+  nm = files
+)
 
 read <- function(path) {
   name <- last(stringr::str_split_1(path, "/"))
@@ -29,7 +34,7 @@ read <- function(path) {
 }
 
 
-methods_ordered <- c("PLS", "PLSc", "MC-OrdPLSc", "Mplus")
+methods_ordered <- c("PLS", "PLSc", "MC-OrdPLSc", "MC-OrdPLSc-JK", "Mplus")
 
 df <- do.call(rbind, lapply(paths, read)) |>
   mutate(
@@ -307,7 +312,7 @@ for (i in seq_len(NROW(simsplit))) suppressMessages({
     filter(df,
       !inadmissible.id &
       n == n.i & model.id == model.i &
-      grepl("v1-tuf", id)
+      grepl(timing.run, id, fixed = TRUE)
     ) |>
     group_by(method, ncat, skew) |>
     summarize(mean_time = mean(time, na.rm = TRUE)) |>

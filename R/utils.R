@@ -63,7 +63,9 @@ get_output <- function(func,
     ncat = ncat,
     model.id = model.id,
     admissible = FALSE,
-    time = NA
+    time = NA,
+    n.at.bound = NA_integer_, # MC-PLS: number of parameters at their bounds
+    jac.rcond = NA_real_      # MC-PLS: rcond of the Jacobian (interior parameters)
   )
 
   if (!is.null(seed))
@@ -80,6 +82,11 @@ get_output <- function(func,
         output$est <- est[output$par, "est"]
         output$se  <- est[output$par, "se"]
         output$admissible <- attr(est, "admissible")
+
+        if (!is.null(attr(est, "jac.rcond"))) {
+          output$n.at.bound <- attr(est, "n.at.bound")
+          output$jac.rcond  <- attr(est, "jac.rcond")
+        }
 
         if (length(results$warnings)) {
           msg <- paste0(results$warnings, collapse = ";")

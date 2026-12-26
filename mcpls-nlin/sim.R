@@ -30,6 +30,16 @@ run.id        <- NULL
 parallel  <- TRUE
 n.workers <- 6
 
+# Methods estimated in a new run. "MC-OrdPLSc" uses the delta method with a
+# bootstrap of the auxiliary PLS fit, and "MC-OrdPLSc-JK" the delta method with
+# a (delete-1) jackknife of the auxiliary PLS fit.
+run.methods <- c("MC-OrdPLSc", "MC-OrdPLSc-JK", "PLSc", "PLS", "Mplus")
+probe.methods <- setdiff(run.methods, "Mplus") # methods for the probe model
+
+# Link function for the latent responses in LMS-CAT (Mplus). The data are
+# generated with normal errors, so "probit" is the correctly specified link.
+mplus.link <- "probit"
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Model+Parameters
 # ──────────────────────────────────────────────────────────────────────────────
@@ -85,7 +95,17 @@ models <- c(
    Z =~ 0.6 * z1 + 0.5 * z2
    Y =~ 0.6 * y1 + 0.5 * y2
    Y  ~ 0.4 *  X + 0.5 *  Z + 0.3 * X:Z
-   X ~~ 0.2 * Z'
+   X ~~ 0.2 * Z',
+  # Probe model (v2): three correlated predictors, with both an interaction
+  # and a quadratic effect. Loadings target cr slightly above 0.7.
+  'X =~ 0.4 * x1 + 0.8 * x2 + 0.8 * x3
+   Z =~ 0.6 * z1 + 0.6 * z2 + 0.8 * z3
+   W =~ 0.5 * w1 + 0.7 * w2 + 0.8 * w3
+   Y =~ 0.4 * y1 + 0.7 * y2 + 0.9 * y3
+   Y  ~ 0.3 * X + 0.3 * Z + 0.2 * W + 0.2 * X:Z + 0.15 * X:X
+   X ~~ 0.3 * Z
+   X ~~ 0.3 * W
+   Z ~~ 0.3 * W'
 )
 
 
@@ -150,9 +170,25 @@ IDX <- expand.grid(
   skew  = idx.skew
 )
 
+# The probe model is estimated on a reduced grid, without LMS-CAT (Mplus)
+idx.probe.model <- 8
+IDX.probe <- expand.grid(
+  model = idx.probe.model,
+  n     = idx.n,
+  ncat  = c("2", "5"),
+  skew  = c("Symmetric", "Extreme")
+)
+
+IDX <- rbind(
+  cbind(IDX, probe = FALSE),
+  cbind(IDX.probe, probe = TRUE)
+)
+
 # ──────────────────────────────────────────────────────────────────────────────
 # Estimators
 # ──────────────────────────────────────────────────────────────────────────────
+
+METHODS <- c("MC-OrdPLSc", "MC-OrdPLSc-JK", "PLSc", "PLS", "Mplus")
 
 est_pls <- function(model, data, ...) {
   fit <- plssem::pls(model, data, ...)
@@ -175,6 +211,24 @@ est_pls <- function(model, data, ...) {
   }
 
   attr(coef, "admissible") <- fit.admissible && par.admissible
+
+  # Identification diagnostic for MC-PLS: the reciprocal condition number of
+  # the Jacobian of the binding function. Parameters at their bounds are
+  # excluded, as their finite-difference derivatives are computed with a step
+  # shrunk to the distance to the bound, and are dominated by Monte-Carlo noise
+  combined <- tryCatch(plssem:::combinedModel(fit), error = \(e) NULL)
+  J0 <- if (!is.null(combined)) combined@params$Jacobian0
+
+  if (!is.null(J0)) {
+    at.bound <- intersect(combined@status$at.bound, colnames(J0))
+    interior <- setdiff(colnames(J0), at.bound)
+
+    attr(coef, "n.at.bound") <- length(at.bound)
+    attr(coef, "jac.rcond")  <- tryCatch(
+      rcond(J0[interior, interior, drop = FALSE]),
+      error = \(e) NA_real_
+    )
+  }
 
   coef
 }
@@ -221,7 +275,7 @@ run_estimators <- function(methods,
                            seed) {
   methods <- match.arg(
     methods,
-    choices = c("MC-OrdPLSc", "PLSc", "PLS", "Mplus"),
+    choices = METHODS,
     several.ok = TRUE
   )
 
@@ -242,6 +296,22 @@ run_estimators <- function(methods,
         ncat      = ncat,
         model.id  = model.id,
         seed      = seed
+      ),
+
+      "MC-OrdPLSc-JK" = get_output(
+        func            = est_pls,
+        data            = data_i,
+        ordered         = ordered,
+        resample        = TRUE,
+        resample.method = "jackknife",
+        model           = model,
+        method          = "MC-OrdPLSc-JK",
+        id              = id,
+        n               = n.i,
+        skew            = skew,
+        ncat            = ncat,
+        model.id        = model.id,
+        seed            = seed
       ),
 
       "PLSc" = get_output(
@@ -284,6 +354,7 @@ run_estimators <- function(methods,
         method      = "Mplus",
         processors  = 2,
         categorical = ordered,
+        analysis.options = list(LINK = toupper(mplus.link)),
         n           = n.i,
         id          = id,
         skew        = skew,
@@ -433,7 +504,13 @@ LOCAL_SEEDS <- c(
   "v1-test"   = 5340956,
   "v1-vivo"   = 9144416,
   "v1-tuf"    = 1210967,
-  "v1-promax" = 2983429
+  "v1-promax" = 2983429,
+  # v2: rerun with the jackknife variant of MC-OrdPLSc and LMS-CAT with a
+  # probit link
+  "v2-test"   = 2983143,
+  "v2-vivo"   = 1578036,
+  "v2-tuf"    = 8569436,
+  "v2-promax" = 5463456
 )
 
 if (reestimate) {
@@ -446,7 +523,7 @@ if (reestimate) {
 
   reestimate.methods <- match.arg(
     reestimate.methods,
-    choices = c("MC-OrdPLSc", "PLSc", "PLS", "Mplus"),
+    choices = METHODS,
     several.ok = TRUE
   )
 
@@ -518,7 +595,7 @@ run_batch <- function(i) {
     print_sep()
 
     results.ij <- run_estimators(
-      methods  = c("MC-OrdPLSc", "PLSc", "PLS", "Mplus"),
+      methods  = if (IDX$probe[[j]]) probe.methods else run.methods,
       data_i   = data_i,
       ordered  = ordered,
       model    = model,
