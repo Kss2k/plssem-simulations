@@ -508,9 +508,7 @@ LOCAL_SEEDS <- c(
   # v2: rerun with the jackknife variant of MC-OrdPLSc and LMS-CAT with a
   # probit link
   "v2-test"   = 2983143,
-  "v2-vivo"   = 1578036,
-  "v2-tuf"    = 8569436,
-  "v2-promax" = 5463456
+  "v2-rebekka" = 5463456
 )
 
 if (reestimate) {
@@ -533,7 +531,9 @@ if (reestimate) {
 
 if (is.null(run.id)) {
   cat("What run.id do you want to use? Available:\n")
-  print(names(LOCAL_SEEDS))
+  lhs <- format(seq_along(LOCAL_SEEDS), justify = "left")
+  rhs <- format(names(LOCAL_SEEDS), justify = "right")
+  cat(sprintf("[%s] %s\n", lhs, rhs), sep = "")
   run.id.idx <- as.integer(readLines(n=1))
   run.id <- names(LOCAL_SEEDS)[[run.id.idx]]
 }
