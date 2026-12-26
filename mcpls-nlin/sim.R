@@ -6,8 +6,8 @@ devtools::load_all() # load custom utils
 library(mvtnorm)
 library(tidyr)
 library(dplyr)
-library(modsem) # v.1.0.21
-library(plssem) # v.0.1.3
+library(modsem) # v.1.0.25
+library(plssem) # v.0.2.1
 
 .root_info   <- set_project_root()
 setwd("mcpls-nlin")
@@ -31,7 +31,7 @@ parallel  <- TRUE
 n.workers <- 12
 
 # Methods estimated in a new run. "MC-OrdPLSc" uses the delta method with a
-# bootstrap of the auxiliary PLS fit, and "MC-OrdPLSc-JK" the delta method with
+# resample  of the auxiliary PLS fit, and "MC-OrdPLSc-JK" the delta method with
 # a (delete-1) jackknife of the auxiliary PLS fit.
 run.methods <- c("MC-OrdPLSc", "MC-OrdPLSc-JK", "PLSc", "PLS", "Mplus")
 probe.methods <- setdiff(run.methods, "Mplus") # methods for the probe model
@@ -283,19 +283,21 @@ run_estimators <- function(methods,
     switch(
       method,
       "MC-OrdPLSc" = get_output(
-        func      = est_pls,
-        data      = data_i,
-        ordered   = ordered,
-        bootstrap = TRUE,
-        boot.R    = 500,
-        model     = model,
-        method    = "MC-OrdPLSc",
-        id        = id,
-        n         = n.i,
-        skew      = skew,
-        ncat      = ncat,
-        model.id  = model.id,
-        seed      = seed
+        func          = est_pls,
+        data          = data_i,
+        ordered       = ordered,
+        resample      = TRUE,
+        boot.R        = 500,
+        model         = model,
+        method        = "MC-OrdPLSc",
+        id            = id,
+        n             = n.i,
+        skew          = skew,
+        ncat          = ncat,
+        model.id      = model.id,
+        seed          = seed,
+        resample.parallel = "multicore",
+        resample.ncores = 2
       ),
 
       "MC-OrdPLSc-JK" = get_output(
@@ -311,39 +313,45 @@ run_estimators <- function(methods,
         skew            = skew,
         ncat            = ncat,
         model.id        = model.id,
-        seed            = seed
+        seed            = seed,
+        resample.parallel   = "multicore",
+        resample.ncores =   2
       ),
 
       "PLSc" = get_output(
-        func       = est_pls,
-        data       = data_i,
-        bootstrap  = TRUE,
-        boot.R     = 500,
-        model      = model,
-        method     = "PLSc",
-        consistent = TRUE,
-        n          = n.i,
-        id         = id,
-        skew       = skew,
-        ncat       = ncat,
-        model.id   = model.id,
-        seed       = seed
+        func          = est_pls,
+        data          = data_i,
+        resample      = TRUE,
+        boot.R        = 500,
+        model         = model,
+        method        = "PLSc",
+        consistent    = TRUE,
+        n             = n.i,
+        id            = id,
+        skew          = skew,
+        ncat          = ncat,
+        model.id      = model.id,
+        seed          = seed,
+        resample.parallel = "multicore",
+        resample.ncores   = 2
       ),
 
       "PLS" = get_output(
-        func       = est_pls,
-        data       = data_i,
-        model      = model,
-        bootstrap  = TRUE,
-        boot.R     = 500,
-        method     = "PLS",
-        consistent = FALSE,
-        n          = n.i,
-        id         = id,
-        skew       = skew,
-        ncat       = ncat,
-        model.id   = model.id,
-        seed       = seed
+        func          = est_pls,
+        data          = data_i,
+        model         = model,
+        resample      = TRUE,
+        boot.R        = 500,
+        method        = "PLS",
+        consistent    = FALSE,
+        n             = n.i,
+        id            = id,
+        skew          = skew,
+        ncat          = ncat,
+        model.id      = model.id,
+        seed          = seed,
+        resample.parallel = "multicore",
+        resample.ncores   = 2
       ),
 
       "Mplus" = get_output(
