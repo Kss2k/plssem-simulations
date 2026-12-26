@@ -28,7 +28,7 @@ R             <- 200L
 run.id        <- NULL
 
 parallel  <- TRUE
-n.workers <- 6
+n.workers <- 12
 
 # Methods estimated in a new run. "MC-OrdPLSc" uses the delta method with a
 # bootstrap of the auxiliary PLS fit, and "MC-OrdPLSc-JK" the delta method with
