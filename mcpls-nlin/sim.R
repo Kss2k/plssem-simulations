@@ -24,7 +24,7 @@ reestimate.files <- character()
 # reestimate.files <- list.files("results", pattern = "^results-v0-test.*[.]csv$", full.names = TRUE)
 
 checkIfExists <- TRUE
-R             <- 200L
+R             <- 400L
 run.id        <- NULL
 
 parallel  <- TRUE
